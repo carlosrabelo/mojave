@@ -1,6 +1,8 @@
-//! MOS 6502. The thirteen addressing modes are real. `step` is still the placeholder.
+//! MOS 6502. Addressing and the official dispatch table are real.
 //!
-//! The IRQ and NMI lines are stored and ignored until their opcode task.
+//! A handler keeps the placeholder effect until the task that defines its group.
+//! Unofficial opcodes stay on that placeholder. IRQ and NMI are stored and ignored
+//! until their task.
 
 use crate::{Cpu, Register, SharedBus};
 
@@ -28,6 +30,131 @@ struct Operand {
     address: u16,
     extra: u32,
 }
+
+type Handler = fn(&mut M6502) -> u32;
+
+fn nop(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn load(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn store(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn transfer(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn alu(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn compare(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn bit(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn inc_dec(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn shift(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn jump(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn branch(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn brk(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn flag(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn stack(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn rti(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+fn unofficial(_cpu: &mut M6502) -> u32 {
+    2
+}
+
+const LOADS: [u8; 18] = [
+    0xA0, 0xA1, 0xA2, 0xA4, 0xA5, 0xA6, 0xA9, 0xAC, 0xAD, 0xAE, 0xB1, 0xB4, 0xB5, 0xB6, 0xB9, 0xBC,
+    0xBD, 0xBE,
+];
+const STORES: [u8; 13] = [
+    0x81, 0x84, 0x85, 0x86, 0x8C, 0x8D, 0x8E, 0x91, 0x94, 0x95, 0x96, 0x99, 0x9D,
+];
+const TRANSFERS: [u8; 6] = [0x8A, 0x98, 0x9A, 0xA8, 0xAA, 0xBA];
+const ALU: [u8; 40] = [
+    0x01, 0x05, 0x09, 0x0D, 0x11, 0x15, 0x19, 0x1D, 0x21, 0x25, 0x29, 0x2D, 0x31, 0x35, 0x39, 0x3D,
+    0x41, 0x45, 0x49, 0x4D, 0x51, 0x55, 0x59, 0x5D, 0x61, 0x65, 0x69, 0x6D, 0x71, 0x75, 0x79, 0x7D,
+    0xE1, 0xE5, 0xE9, 0xED, 0xF1, 0xF5, 0xF9, 0xFD,
+];
+const COMPARES: [u8; 14] = [
+    0xC0, 0xC1, 0xC4, 0xC5, 0xC9, 0xCC, 0xCD, 0xD1, 0xD5, 0xD9, 0xDD, 0xE0, 0xE4, 0xEC,
+];
+const BITS: [u8; 2] = [0x24, 0x2C];
+const INC_DECS: [u8; 12] = [
+    0x88, 0xC6, 0xC8, 0xCA, 0xCE, 0xD6, 0xDE, 0xE6, 0xE8, 0xEE, 0xF6, 0xFE,
+];
+const SHIFTS: [u8; 20] = [
+    0x06, 0x0A, 0x0E, 0x16, 0x1E, 0x26, 0x2A, 0x2E, 0x36, 0x3E, 0x46, 0x4A, 0x4E, 0x56, 0x5E, 0x66,
+    0x6A, 0x6E, 0x76, 0x7E,
+];
+const JUMPS: [u8; 4] = [0x20, 0x4C, 0x60, 0x6C];
+const BRANCHES: [u8; 8] = [0x10, 0x30, 0x50, 0x70, 0x90, 0xB0, 0xD0, 0xF0];
+const FLAGS: [u8; 7] = [0x18, 0x38, 0x58, 0x78, 0xB8, 0xD8, 0xF8];
+const STACKS: [u8; 4] = [0x08, 0x28, 0x48, 0x68];
+
+const fn bind(mut handlers: [Handler; 256], opcodes: &[u8], handler: Handler) -> [Handler; 256] {
+    let mut index = 0;
+    while index < opcodes.len() {
+        handlers[opcodes[index] as usize] = handler;
+        index += 1;
+    }
+    handlers
+}
+
+const fn table() -> [Handler; 256] {
+    let handlers = [unofficial as Handler; 256];
+    let handlers = bind(handlers, &LOADS, load);
+    let handlers = bind(handlers, &STORES, store);
+    let handlers = bind(handlers, &TRANSFERS, transfer);
+    let handlers = bind(handlers, &ALU, alu);
+    let handlers = bind(handlers, &COMPARES, compare);
+    let handlers = bind(handlers, &BITS, bit);
+    let handlers = bind(handlers, &INC_DECS, inc_dec);
+    let handlers = bind(handlers, &SHIFTS, shift);
+    let handlers = bind(handlers, &JUMPS, jump);
+    let handlers = bind(handlers, &BRANCHES, branch);
+    let handlers = bind(handlers, &[0x00], brk);
+    let handlers = bind(handlers, &FLAGS, flag);
+    let handlers = bind(handlers, &STACKS, stack);
+    let handlers = bind(handlers, &[0x40], rti);
+    bind(handlers, &[0xEA], nop)
+}
+
+static TABLE: [Handler; 256] = table();
 
 /// 6502 register file and placeholder `step`.
 pub struct M6502 {
@@ -239,7 +366,9 @@ impl Cpu for M6502 {
 
     fn step(&mut self) -> u32 {
         let _lines = (self.irq, self.nmi);
-        self.step_placeholder()
+        let opcode = self.read_byte(self.pc);
+        self.pc = self.pc.wrapping_add(1);
+        TABLE[usize::from(opcode)](self)
     }
 
     fn registers(&self) -> Vec<Register> {
@@ -520,5 +649,81 @@ mod tests {
         let forward = cpu.operand(AddressMode::Relative, false);
         assert_eq!(forward.address, 0x1004);
         assert_eq!(forward.extra, 0);
+    }
+
+    #[test]
+    fn every_official_opcode_is_bound_to_a_handler() {
+        use super::{
+            ALU, BITS, BRANCHES, COMPARES, FLAGS, INC_DECS, JUMPS, LOADS, SHIFTS, STACKS, STORES,
+            TABLE, TRANSFERS, alu, bit, branch, brk, compare, flag, inc_dec, jump, load, nop, rti,
+            shift, stack, store, transfer, unofficial,
+        };
+        use std::ptr::fn_addr_eq;
+
+        const OFFICIAL: [u8; 151] = [
+            0x00, 0x01, 0x05, 0x06, 0x08, 0x09, 0x0A, 0x0D, 0x0E, 0x10, 0x11, 0x15, 0x16, 0x18,
+            0x19, 0x1D, 0x1E, 0x20, 0x21, 0x24, 0x25, 0x26, 0x28, 0x29, 0x2A, 0x2C, 0x2D, 0x2E,
+            0x30, 0x31, 0x35, 0x36, 0x38, 0x39, 0x3D, 0x3E, 0x40, 0x41, 0x45, 0x46, 0x48, 0x49,
+            0x4A, 0x4C, 0x4D, 0x4E, 0x50, 0x51, 0x55, 0x56, 0x58, 0x59, 0x5D, 0x5E, 0x60, 0x61,
+            0x65, 0x66, 0x68, 0x69, 0x6A, 0x6C, 0x6D, 0x6E, 0x70, 0x71, 0x75, 0x76, 0x78, 0x79,
+            0x7D, 0x7E, 0x81, 0x84, 0x85, 0x86, 0x88, 0x8A, 0x8C, 0x8D, 0x8E, 0x90, 0x91, 0x94,
+            0x95, 0x96, 0x98, 0x99, 0x9A, 0x9D, 0xA0, 0xA1, 0xA2, 0xA4, 0xA5, 0xA6, 0xA8, 0xA9,
+            0xAA, 0xAC, 0xAD, 0xAE, 0xB0, 0xB1, 0xB4, 0xB5, 0xB6, 0xB8, 0xB9, 0xBA, 0xBC, 0xBD,
+            0xBE, 0xC0, 0xC1, 0xC4, 0xC5, 0xC6, 0xC8, 0xC9, 0xCA, 0xCC, 0xCD, 0xCE, 0xD0, 0xD1,
+            0xD5, 0xD6, 0xD8, 0xD9, 0xDD, 0xDE, 0xE0, 0xE1, 0xE4, 0xE5, 0xE6, 0xE8, 0xE9, 0xEA,
+            0xEC, 0xED, 0xEE, 0xF0, 0xF1, 0xF5, 0xF6, 0xF8, 0xF9, 0xFD, 0xFE,
+        ];
+
+        let mut claimed = [false; 256];
+        let mut official = Vec::new();
+        let mut claim = |opcodes: &[u8], handler: super::Handler| {
+            for opcode in opcodes {
+                assert!(!claimed[usize::from(*opcode)], "duplicate {opcode:#04x}");
+                claimed[usize::from(*opcode)] = true;
+                official.push(*opcode);
+                assert!(
+                    fn_addr_eq(TABLE[usize::from(*opcode)], handler),
+                    "{opcode:#04x}"
+                );
+                assert!(!fn_addr_eq(
+                    TABLE[usize::from(*opcode)],
+                    unofficial as super::Handler
+                ));
+            }
+        };
+        claim(&LOADS, load);
+        claim(&STORES, store);
+        claim(&TRANSFERS, transfer);
+        claim(&ALU, alu);
+        claim(&COMPARES, compare);
+        claim(&BITS, bit);
+        claim(&INC_DECS, inc_dec);
+        claim(&SHIFTS, shift);
+        claim(&JUMPS, jump);
+        claim(&BRANCHES, branch);
+        claim(&[0x00], brk);
+        claim(&FLAGS, flag);
+        claim(&STACKS, stack);
+        claim(&[0x40], rti);
+        claim(&[0xEA], nop);
+        official.sort_unstable();
+        assert_eq!(official, OFFICIAL);
+
+        for opcode in 0u16..=255 {
+            if claimed[usize::from(opcode)] {
+                continue;
+            }
+            assert!(
+                fn_addr_eq(TABLE[usize::from(opcode)], unofficial as super::Handler),
+                "{opcode:#04x}"
+            );
+        }
+
+        let mut cpu = ready(0x0200, 0, 0);
+        plant(&mut cpu, 0x0200, &[0xEA, 0x02]);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(cpu.pc, 0x0201);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(cpu.pc, 0x0202);
     }
 }
