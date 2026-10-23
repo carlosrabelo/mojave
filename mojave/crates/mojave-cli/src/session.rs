@@ -187,6 +187,19 @@ mod tests {
     }
 
     #[test]
+    fn the_headless_run_uses_the_tty_and_requests_no_screen() {
+        let (mut machine, tty) = machine(1, 2);
+        assert!(machine.screen().is_none());
+        let (stdin, mut write) = pipe().unwrap();
+        write.write_all(&[0x7A]).unwrap();
+        let mut stdout = Vec::new();
+        run_until_halt(&mut machine, &tty, 0, &stdin, &mut stdout).unwrap();
+        assert!(machine.screen().is_none());
+        assert_eq!(stdout, [0x41]);
+        assert_eq!(machine.bus().borrow_mut().read(0), 0x7A);
+    }
+
+    #[test]
     fn run_until_halt_stops_on_halt_and_flushes_tx() {
         let (mut machine, tty) = machine(3, 5);
         let (stdin, _write) = pipe().unwrap();

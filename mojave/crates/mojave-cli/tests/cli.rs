@@ -5,6 +5,33 @@ fn mojave() -> Command {
 }
 
 #[test]
+fn headless_help_exits_0_without_sdl_or_qt() {
+    let output = mojave()
+        .arg("--help")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Usage: mojave"));
+    assert!(output.stderr.is_empty());
+
+    let linked = Command::new("ldd")
+        .arg(env!("CARGO_BIN_EXE_mojave"))
+        .output()
+        .unwrap();
+    let libs = format!(
+        "{}{}",
+        String::from_utf8_lossy(&linked.stdout),
+        String::from_utf8_lossy(&linked.stderr)
+    )
+    .to_ascii_lowercase();
+    assert!(!libs.contains("libsdl"));
+    assert!(!libs.contains("libqt"));
+}
+
+#[test]
 fn help_exits_0() {
     let output = mojave().arg("--help").output().unwrap();
     assert!(output.status.success());
