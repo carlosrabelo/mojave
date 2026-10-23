@@ -13,7 +13,7 @@ use crate::{LoadAt, Loads, Registry, Roms, parse_load_bin, resolve_load_at, run_
 const USAGE: &str = "\
 Usage: mojave [--machine ID] [--load-bin PATH[@ADDR]] [--dump-reg] [--dump-mem START END] [--help]
 
---machine ID            Preset id. Default: z80.
+--machine ID            Preset id. Required.
 --load-bin PATH[@ADDR]  Load a file at a hex address. Repeatable.
 --dump-reg              Print the register snapshot after the run.
 --dump-mem START END    Print bytes in the half-open hex range.
@@ -21,7 +21,7 @@ Usage: mojave [--machine ID] [--load-bin PATH[@ADDR]] [--dump-reg] [--dump-mem S
 ";
 
 struct Options {
-    machine: String,
+    machine: Option<String>,
     loads: Vec<String>,
     dump_reg: bool,
     dump_mem: Option<(u16, u16)>,
@@ -48,13 +48,17 @@ pub fn run(
         let _ = write!(stderr, "{USAGE}");
         return 1;
     };
-    if let Err(err) = check_loads(&options.machine, &options.loads) {
+    if let Err(err) = check_loads(options.machine.as_deref(), &options.loads) {
         let _ = writeln!(stderr, "{err}");
         return 1;
     }
+    let Some(id) = options.machine.as_deref() else {
+        let _ = writeln!(stderr, "machine is required");
+        return 1;
+    };
     let registry = Registry::builtin();
-    let Some(contract) = registry.lookup(&options.machine).copied() else {
-        let _ = writeln!(stderr, "unknown machine '{}'", options.machine);
+    let Some(contract) = registry.lookup(id).copied() else {
+        let _ = writeln!(stderr, "unknown machine '{id}'");
         return 1;
     };
     let roms = match Roms::from_process() {
@@ -83,7 +87,7 @@ pub fn run(
 }
 
 fn parse(args: &[String]) -> Option<Options> {
-    let mut machine = String::from("z80");
+    let mut machine = None;
     let mut loads = Vec::new();
     let mut dump_reg = false;
     let mut dump_mem = None;
@@ -92,7 +96,7 @@ fn parse(args: &[String]) -> Option<Options> {
         let arg = args[index].as_str();
         index += 1;
         match arg {
-            "--machine" => machine = args.get(index)?.clone(),
+            "--machine" => machine = Some(args.get(index)?.clone()),
             "--load-bin" => loads.push(args.get(index)?.clone()),
             "--dump-reg" => {
                 dump_reg = true;
@@ -131,10 +135,10 @@ fn parse_hex(text: &str) -> Option<u16> {
     u16::from_str_radix(digits, 16).ok()
 }
 
-fn check_loads(machine: &str, loads: &[String]) -> Result<(), String> {
+fn check_loads(machine: Option<&str>, loads: &[String]) -> Result<(), String> {
     let roms = Roms::from_process().map_err(|err| err.to_string())?;
     let registry = Registry::builtin();
-    let contract = registry.lookup(machine);
+    let contract = machine.and_then(|id| registry.lookup(id));
     for spec in loads {
         let load = parse_load_bin(spec).map_err(|err| err.to_string())?;
         if !matches!(load.at, LoadAt::Address(_))
@@ -196,9 +200,12 @@ mod tests {
         assert_eq!(status, 1);
         assert!(stdout.is_empty());
         assert_eq!(stderr, "unknown machine 'nope'\n");
-        let (status, _, stderr) = invoke(&[] as &[&str]);
+        let (status, _, stderr) = invoke(&["--machine", "z80"]);
         assert_eq!(status, 1);
         assert_eq!(stderr, "unknown machine 'z80'\n");
+        let (status, _, stderr) = invoke(&[] as &[&str]);
+        assert_eq!(status, 1);
+        assert_eq!(stderr, "machine is required\n");
     }
 
     #[test]
@@ -215,6 +222,6 @@ mod tests {
             invoke(&["--load-bin", &arg, "--dump-reg", "--dump-mem", "0", "20"]);
         let _removed = std::fs::remove_file(&path);
         assert_eq!(status, 1);
-        assert_eq!(stderr, "unknown machine 'z80'\n");
+        assert_eq!(stderr, "machine is required\n");
     }
 }
