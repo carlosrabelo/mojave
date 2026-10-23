@@ -1,4 +1,4 @@
-//! MOS 6502. Addressing, dispatch, loads, stores, transfers, and binary ALU are real.
+//! MOS 6502. Addressing, dispatch, loads, stores, transfers, and ALU are real.
 //!
 //! Other handlers keep the placeholder effect until their task. Unofficial opcodes
 //! stay on that placeholder. IRQ and NMI are stored and ignored until their task.
@@ -36,6 +36,7 @@ type Handler = fn(&mut M6502) -> u32;
 const FLAG_N: u8 = 0x80;
 const FLAG_V: u8 = 0x40;
 const FLAG_Z: u8 = 0x02;
+const FLAG_D: u8 = 0x08;
 const FLAG_C: u8 = 0x01;
 
 fn nop(_cpu: &mut M6502) -> u32 {
@@ -161,11 +162,73 @@ fn alu(cpu: &mut M6502) -> u32 {
             cpu.a ^= value;
             set_nz(cpu, cpu.a);
         }
-        0x60 => binary_add(cpu, value),
-        0xE0 => binary_add(cpu, !value),
+        0x60 => add_operand(cpu, value, false),
+        0xE0 => add_operand(cpu, value, true),
         _ => {}
     }
     base + operand.extra
+}
+
+fn add_operand(cpu: &mut M6502, value: u8, subtract: bool) {
+    let original = cpu.a;
+    let carry = cpu.p & FLAG_C;
+    if subtract {
+        binary_add(cpu, !value);
+        if (cpu.p & FLAG_D) != 0 {
+            cpu.a = decimal_sbc(original, value, carry);
+        }
+        return;
+    }
+    if (cpu.p & FLAG_D) != 0 {
+        decimal_adc(cpu, value);
+        return;
+    }
+    binary_add(cpu, value);
+}
+
+/// NMOS decimal add. `N` and `V` come from the low-nibble adjustment, before `+ $60`.
+/// `Z` comes from the binary sum. `C` and `A` come from the full decimal adjust.
+fn decimal_adc(cpu: &mut M6502, value: u8) {
+    let carry = u16::from(cpu.p & FLAG_C);
+    let mut low = u16::from(cpu.a & 0x0F) + u16::from(value & 0x0F) + carry;
+    if low >= 0x0A {
+        low = ((low + 0x06) & 0x0F) + 0x10;
+    }
+    let mut sum = u16::from(cpu.a & 0xF0) + u16::from(value & 0xF0) + low;
+    let carry_out = sum >= 0xA0;
+    if carry_out {
+        sum += 0x60;
+    }
+    let high_a = i32::from((cpu.a & 0xF0) as i8);
+    let high_b = i32::from((value & 0xF0) as i8);
+    let intermediate = high_a + high_b + i32::from(low);
+    let binary = cpu.a.wrapping_add(value).wrapping_add(cpu.p & FLAG_C);
+    cpu.a = sum as u8;
+    cpu.p &= !(FLAG_N | FLAG_V | FLAG_Z | FLAG_C);
+    if (intermediate & i32::from(FLAG_N)) != 0 {
+        cpu.p |= FLAG_N;
+    }
+    if !(-128..=127).contains(&intermediate) {
+        cpu.p |= FLAG_V;
+    }
+    if binary == 0 {
+        cpu.p |= FLAG_Z;
+    }
+    if carry_out {
+        cpu.p |= FLAG_C;
+    }
+}
+
+fn decimal_sbc(a: u8, value: u8, carry: u8) -> u8 {
+    let mut low = i32::from(a & 0x0F) - i32::from(value & 0x0F) + i32::from(carry) - 1;
+    if low < 0 {
+        low = ((low - 0x06) & 0x0F) - 0x10;
+    }
+    let mut sum = i32::from(a & 0xF0) - i32::from(value & 0xF0) + low;
+    if sum < 0 {
+        sum -= 0x60;
+    }
+    sum as u8
 }
 
 fn binary_add(cpu: &mut M6502, value: u8) {
@@ -1211,8 +1274,47 @@ mod tests {
 
         let (cpu, cycles) = run(&[0x69, 0x01], 0, 0, 0x09, 0x55, 0x08, &[]);
         assert_eq!(cycles, 2);
-        assert_eq!(value(&cpu, "A"), 0x0A);
+        assert_eq!(value(&cpu, "A"), 0x10);
         assert_eq!(value(&cpu, "P"), 0x28);
+    }
+
+    #[test]
+    fn decimal_adc_and_sbc_keep_nmos_results_for_valid_and_invalid_bcd() {
+        // opcode, A, operand, P in, A out, P out. P includes the decimal flag.
+        let cases = [
+            (0x69, 0x09, 0x01, 0x08, 0x10, 0x28),
+            (0x69, 0x99, 0x01, 0x08, 0x00, 0xA9),
+            (0x69, 0x50, 0x50, 0x08, 0x00, 0xE9),
+            (0x69, 0x00, 0x00, 0x08, 0x00, 0x2A),
+            (0x69, 0x58, 0x46, 0x09, 0x05, 0xE9),
+            (0x69, 0x89, 0x76, 0x08, 0x65, 0x29),
+            (0x69, 0x89, 0x76, 0x09, 0x66, 0x2B),
+            (0x69, 0x93, 0x82, 0x08, 0x75, 0x69),
+            (0x69, 0x0A, 0x00, 0x08, 0x10, 0x28),
+            (0x69, 0x0F, 0x01, 0x08, 0x16, 0x28),
+            (0x69, 0x80, 0xF0, 0x08, 0xD0, 0x69),
+            (0x69, 0x80, 0xFA, 0x08, 0xE0, 0xA9),
+            (0x69, 0xF0, 0x10, 0x08, 0x60, 0x2B),
+            (0xE9, 0x00, 0x01, 0x09, 0x99, 0xA8),
+            (0xE9, 0x46, 0x12, 0x09, 0x34, 0x29),
+            (0xE9, 0x90, 0x0F, 0x09, 0x8B, 0xA9),
+        ];
+        for (opcode, a, operand, flags, expect_a, expect_p) in cases {
+            let (cpu, cycles) = run(&[opcode, operand], 0, 0, a, 0x55, flags, &[]);
+            assert_eq!(cycles, 2, "opcode {opcode:#04X}");
+            assert_eq!(
+                value(&cpu, "A"),
+                expect_a,
+                "opcode {opcode:#04X} a {a:#04X}"
+            );
+            assert_eq!(
+                value(&cpu, "P"),
+                expect_p,
+                "opcode {opcode:#04X} a {a:#04X}"
+            );
+            assert_eq!(value(&cpu, "X"), 0);
+            assert_eq!(value(&cpu, "SP"), 0x55);
+        }
     }
 
     #[test]
