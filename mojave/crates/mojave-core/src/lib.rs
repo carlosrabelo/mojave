@@ -5,6 +5,7 @@
 pub mod bus;
 pub mod cpu;
 pub mod device;
+pub mod m6502;
 pub mod machine;
 pub mod memory;
 pub mod port;
@@ -16,6 +17,7 @@ pub mod test_support;
 pub use bus::{Bus, Overlap};
 pub use cpu::{Cpu, Register, SharedBus};
 pub use device::Device;
+pub use m6502::M6502;
 pub use machine::Machine;
 pub use memory::Memory;
 pub use port::PortDevice;
