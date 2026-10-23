@@ -273,13 +273,6 @@ impl M6502 {
         u16::from(low) | (u16::from(high) << 8)
     }
 
-    /// Placeholder fetch. The 6507 calls this so a later 6502 interrupt path stays off it.
-    pub(crate) fn step_placeholder(&mut self) -> u32 {
-        let _opcode = self.read_byte(self.pc);
-        self.pc = self.pc.wrapping_add(1);
-        2
-    }
-
     fn map_address(&self, address: u16) -> u16 {
         address & self.address_mask
     }

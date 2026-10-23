@@ -1,4 +1,4 @@
-//! MOS 6507 stub. The 6502 placeholder `step`, with a 13-bit address bus.
+//! MOS 6507. The 6502 handlers, with every bus address masked to 13 bits.
 //!
 //! External IRQ and NMI are stored here and ignored. They are not the 6502 lines.
 
@@ -56,7 +56,7 @@ impl Cpu for M6507 {
 
     fn step(&mut self) -> u32 {
         let _pins = (self.irq, self.nmi);
-        self.core.step_placeholder()
+        self.core.step()
     }
 
     fn registers(&self) -> Vec<Register> {
@@ -113,6 +113,64 @@ mod tests {
         assert_eq!(cpu.read_byte(0x0005), 0xAB);
         assert_eq!(bus.borrow_mut().read(0x0005), 0xAB);
         assert_eq!(cpu.read_byte(0x4005), 0xAB);
+    }
+
+    #[test]
+    fn a_write_through_0x3456_is_visible_at_0x1456() {
+        let bus = Rc::new(RefCell::new(Bus::new()));
+        bus.borrow_mut()
+            .attach_memory(0x0000, 0x2000, Memory::new(0x2000, false))
+            .unwrap();
+        let mut cpu = M6507::new();
+        cpu.set_bus(Rc::clone(&bus));
+        cpu.write_byte(0x3456, 0xAB);
+        assert_eq!(cpu.read_byte(0x1456), 0xAB);
+        assert_eq!(cpu.read_byte(0x5456), 0xAB);
+        assert_eq!(bus.borrow_mut().read(0x1456), 0xAB);
+        cpu.write_byte(0x3FFF, 0xCD);
+        assert_eq!(cpu.read_byte(0x1FFF), 0xCD);
+        assert_eq!(bus.borrow_mut().read(0x1FFF), 0xCD);
+    }
+
+    #[test]
+    fn a_jsr_above_the_window_pushes_on_the_stack_page() {
+        let mut memory = Memory::new(0x2000, false);
+        memory.load(0x1FFC, &[0x00, 0x30]);
+        memory.load(0x1000, &[0x20, 0x34, 0x12]);
+        let bus = Rc::new(RefCell::new(Bus::new()));
+        bus.borrow_mut()
+            .attach_memory(0x0000, 0x2000, memory)
+            .unwrap();
+        let mut cpu = M6507::new();
+        cpu.set_bus(Rc::clone(&bus));
+        cpu.reset();
+        assert_eq!(cpu.step(), 6);
+        assert_eq!(value(&cpu, "PC"), 0x1234);
+        assert_eq!(value(&cpu, "SP"), 0xFE);
+        assert_eq!(cpu.read_byte(0x0100), 0x30);
+        assert_eq!(cpu.read_byte(0x2100), 0x30);
+        assert_eq!(cpu.read_byte(0x01FF), 0x02);
+        assert_eq!(cpu.read_byte(0x21FF), 0x02);
+        assert_eq!(bus.borrow_mut().read(0x0100), 0x30);
+    }
+
+    #[test]
+    fn a_store_to_0x3456_lands_at_0x1456() {
+        let mut memory = Memory::new(0x2000, false);
+        memory.load(0x1FFC, &[0x00, 0x10]);
+        memory.load(0x1000, &[0x8D, 0x56, 0x34]);
+        memory.load(0x1456, &[0xFF]);
+        let bus = Rc::new(RefCell::new(Bus::new()));
+        bus.borrow_mut()
+            .attach_memory(0x0000, 0x2000, memory)
+            .unwrap();
+        let mut cpu = M6507::new();
+        cpu.set_bus(Rc::clone(&bus));
+        cpu.reset();
+        assert_eq!(cpu.step(), 4);
+        assert_eq!(cpu.read_byte(0x1456), 0);
+        assert_eq!(cpu.read_byte(0x3456), 0);
+        assert_eq!(bus.borrow_mut().read(0x1456), 0);
     }
 
     #[test]
