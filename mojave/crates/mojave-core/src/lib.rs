@@ -10,6 +10,7 @@ pub mod m6507;
 pub mod machine;
 pub mod memory;
 pub mod port;
+pub mod tty;
 pub mod z80;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -23,6 +24,7 @@ pub use m6507::M6507;
 pub use machine::Machine;
 pub use memory::Memory;
 pub use port::PortDevice;
+pub use tty::Tty;
 pub use z80::Z80;
 
 #[cfg(test)]
