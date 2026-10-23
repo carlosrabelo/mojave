@@ -1,0 +1,8 @@
+[package]
+name = "mojave-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Deterministic guest core for the Mojave emulator."
+
+[dependencies]
