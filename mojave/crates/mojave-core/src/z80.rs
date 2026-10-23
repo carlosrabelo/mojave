@@ -1,6 +1,6 @@
 //! Z80 with the primary dispatch table.
-//! `NOP`, `HALT`, the load and pair ops in `00`–`3F`, and `LD r,r'` are real.
-//! `DJNZ`, `JR`, and opcodes from `80` upward stay on the placeholder.
+//! `NOP`, `HALT`, the `00`–`3F` ops, `LD r,r'`, and the 8-bit ALU are real.
+//! `DJNZ`, `JR`, and opcodes from `C0` upward stay on the placeholder.
 
 use crate::{Cpu, Register, SharedBus};
 
@@ -289,6 +289,74 @@ mod dispatch {
         let value = cpu.read_reg(z);
         cpu.write_reg(y, value);
         if y == 6 || z == 6 { 7 } else { 4 }
+    }
+
+    /// `ADD` `ADC` `SUB` `SBC` `AND` `XOR` `OR` `CP` on `A`. `CP` leaves `A`.
+    pub(crate) fn alu_a(cpu: &mut Z80) -> u32 {
+        let y = (cpu.opcode >> 3) & 7;
+        let z = cpu.opcode & 7;
+        let a = cpu.a();
+        let value = cpu.read_reg(z);
+        let old = cpu.f();
+        let carry_in = old & FLAG_C;
+        let (result, flags) = match y {
+            0 => add_flags(a, value, 0, old),
+            1 => add_flags(a, value, carry_in, old),
+            2 | 7 => sub_flags(a, value, 0, old),
+            3 => sub_flags(a, value, carry_in, old),
+            4 => logic_flags(a & value, true, old),
+            5 => logic_flags(a ^ value, false, old),
+            _ => logic_flags(a | value, false, old),
+        };
+        if y != 7 {
+            cpu.set_a(result);
+        }
+        cpu.set_f(flags);
+        if z == 6 { 7 } else { 4 }
+    }
+
+    fn add_flags(a: u8, value: u8, carry: u8, old: u8) -> (u8, u8) {
+        let sum = u16::from(a) + u16::from(value) + u16::from(carry);
+        let result = sum as u8;
+        let half = (a & 0x0F) + (value & 0x0F) + carry > 0x0F;
+        let overflow = ((a ^ result) & (value ^ result) & 0x80) != 0;
+        (result, pack(result, half, overflow, false, sum > 0xFF, old))
+    }
+
+    fn sub_flags(a: u8, value: u8, carry: u8, old: u8) -> (u8, u8) {
+        let diff = i16::from(a) - i16::from(value) - i16::from(carry);
+        let result = diff as u8;
+        let half = (a & 0x0F) < (value & 0x0F) + carry;
+        let overflow = ((a ^ value) & (a ^ result) & 0x80) != 0;
+        (result, pack(result, half, overflow, true, diff < 0, old))
+    }
+
+    fn logic_flags(result: u8, half: bool, old: u8) -> (u8, u8) {
+        let parity = result.count_ones().is_multiple_of(2);
+        (result, pack(result, half, parity, false, false, old))
+    }
+
+    fn pack(result: u8, half: bool, pv: bool, subtract: bool, carry: bool, old: u8) -> u8 {
+        let mut out = old & FLAG_UNDOC;
+        if result & 0x80 != 0 {
+            out |= FLAG_S;
+        }
+        if result == 0 {
+            out |= FLAG_Z;
+        }
+        if half {
+            out |= FLAG_H;
+        }
+        if pv {
+            out |= FLAG_PV;
+        }
+        if subtract {
+            out |= FLAG_N;
+        }
+        if carry {
+            out |= FLAG_C;
+        }
+        out
     }
 
     pub(crate) fn primary_stub(_cpu: &mut Z80) -> u32 {
@@ -611,6 +679,11 @@ mod dispatch {
             }
             opcode += 1;
         }
+        opcode = 0x80;
+        while opcode < 0xC0 {
+            handlers[opcode as usize] = alu_a;
+            opcode += 1;
+        }
         handlers
     }
 
@@ -745,7 +818,7 @@ mod tests {
     fn nop_and_the_placeholder_take_four_cycles_and_increment_r() {
         let mut memory = Flat::new(0x400, false);
         memory.data[0] = 0x00;
-        memory.data[1] = 0x80;
+        memory.data[1] = 0xC3;
         let reads = Rc::clone(&memory.reads);
         let bus = Rc::new(RefCell::new(Bus::new()));
         bus.borrow_mut()
@@ -964,6 +1037,8 @@ mod tests {
                 dispatch::loads_and_pairs
             } else if (0x40..0x80).contains(&opcode) && opcode != 0x76 {
                 dispatch::ld_r_r
+            } else if (0x80..0xC0).contains(&opcode) {
+                dispatch::alu_a
             } else {
                 dispatch::primary_stub
             };
@@ -1358,5 +1433,218 @@ mod tests {
         let (cpu, _, _) = step_bytes(&[0x27], |cpu| cpu.af = 0x0013);
         assert_eq!(value(&cpu, "A"), 0x9A);
         assert_eq!(value(&cpu, "F"), 0x97);
+    }
+
+    #[test]
+    fn every_alu_opcode_reports_its_cycles() {
+        for opcode in 0x80u8..=0xBF {
+            let (cpu, _, cycles) = step_bytes(&[opcode], |_| {});
+            let expected = if opcode & 7 == 6 { 7 } else { 4 };
+            assert_eq!(cycles, expected, "{opcode:#04x}");
+            assert_eq!(cpu.pc, 1, "{opcode:#04x}");
+            assert!(!cpu.halted(), "{opcode:#04x}");
+            assert_eq!(value(&cpu, "R"), 1, "{opcode:#04x}");
+        }
+    }
+
+    #[test]
+    fn alu_on_each_register_uses_that_operand() {
+        let operands = [
+            (0x80u8, 0x1100u16, 0u16, 0u16, 0x11u16, 0u16, 4u32),
+            (0x81, 0x0011, 0, 0, 0x11, 0, 4),
+            (0x82, 0, 0x1100, 0, 0x11, 0, 4),
+            (0x83, 0, 0x0011, 0, 0x11, 0, 4),
+            (0x84, 0, 0, 0x1100, 0x11, 0, 4),
+            (0x85, 0, 0, 0x0011, 0x11, 0, 4),
+            (0x87, 0, 0, 0, 0x00, 0x40, 4),
+        ];
+        for (opcode, bc, de, hl, expected_a, flags, cycles_expected) in operands {
+            let (cpu, _, cycles) = step_bytes(&[opcode], |cpu| {
+                cpu.bc = bc;
+                cpu.de = de;
+                cpu.hl = hl;
+            });
+            assert_eq!(cycles, cycles_expected, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "A"), expected_a, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "F"), flags, "{opcode:#04x}");
+        }
+
+        let (cpu, _, cycles) = step_bytes(&[0x86], |cpu| {
+            cpu.hl = 0x0200;
+            cpu.write_byte(0x0200, 0x11);
+        });
+        assert_eq!(cycles, 7);
+        assert_eq!(value(&cpu, "A"), 0x11);
+        assert_eq!(value(&cpu, "F"), 0);
+    }
+
+    #[test]
+    fn alu_flags_follow_add_subtract_and_logic() {
+        let (cpu, _, _) = step_bytes(&[0x80], |cpu| {
+            cpu.af = 0x0F28;
+            cpu.bc = 0x0100;
+        });
+        assert_eq!(value(&cpu, "A"), 0x10);
+        assert_eq!(value(&cpu, "F"), 0x38);
+        assert_eq!(cpu.bc, 0x0100);
+
+        let (cpu, _, _) = step_bytes(&[0x80], |cpu| {
+            cpu.af = 0xFF00;
+            cpu.bc = 0x0100;
+        });
+        assert_eq!(value(&cpu, "A"), 0x00);
+        assert_eq!(value(&cpu, "F"), 0x51);
+
+        let (cpu, _, _) = step_bytes(&[0x80], |cpu| {
+            cpu.af = 0x7F00;
+            cpu.bc = 0x0100;
+        });
+        assert_eq!(value(&cpu, "A"), 0x80);
+        assert_eq!(value(&cpu, "F"), 0x94);
+
+        let (cpu, _, _) = step_bytes(&[0x87], |cpu| cpu.af = 0x8000);
+        assert_eq!(value(&cpu, "A"), 0x00);
+        assert_eq!(value(&cpu, "F"), 0x45);
+
+        let (cpu, _, _) = step_bytes(&[0x88], |cpu| {
+            cpu.af = 0x0F00;
+            cpu.bc = 0x0100;
+        });
+        assert_eq!(value(&cpu, "A"), 0x10);
+        assert_eq!(value(&cpu, "F"), 0x10);
+
+        let (cpu, _, _) = step_bytes(&[0x88], |cpu| {
+            cpu.af = 0x0F01;
+        });
+        assert_eq!(value(&cpu, "A"), 0x10);
+        assert_eq!(value(&cpu, "F"), 0x10);
+
+        let (cpu, _, _) = step_bytes(&[0x88], |cpu| cpu.af = 0xFF01);
+        assert_eq!(value(&cpu, "A"), 0x00);
+        assert_eq!(value(&cpu, "F"), 0x51);
+
+        let (cpu, _, _) = step_bytes(&[0x88], |cpu| cpu.af = 0x7F01);
+        assert_eq!(value(&cpu, "A"), 0x80);
+        assert_eq!(value(&cpu, "F"), 0x94);
+
+        let (cpu, _, _) = step_bytes(&[0x90], |cpu| {
+            cpu.af = 0x1028;
+            cpu.bc = 0x0100;
+        });
+        assert_eq!(value(&cpu, "A"), 0x0F);
+        assert_eq!(value(&cpu, "F"), 0x3A);
+
+        let (cpu, _, _) = step_bytes(&[0x90], |cpu| {
+            cpu.af = 0x0000;
+            cpu.bc = 0x0100;
+        });
+        assert_eq!(value(&cpu, "A"), 0xFF);
+        assert_eq!(value(&cpu, "F"), 0x93);
+
+        let (cpu, _, _) = step_bytes(&[0x90], |cpu| {
+            cpu.af = 0x8000;
+            cpu.bc = 0x0100;
+        });
+        assert_eq!(value(&cpu, "A"), 0x7F);
+        assert_eq!(value(&cpu, "F"), 0x16);
+
+        let (cpu, _, _) = step_bytes(&[0x98], |cpu| {
+            cpu.af = 0x1000;
+            cpu.bc = 0x0100;
+        });
+        assert_eq!(value(&cpu, "A"), 0x0F);
+        assert_eq!(value(&cpu, "F"), 0x12);
+
+        let (cpu, _, _) = step_bytes(&[0x98], |cpu| {
+            cpu.af = 0x1001;
+        });
+        assert_eq!(value(&cpu, "A"), 0x0F);
+        assert_eq!(value(&cpu, "F"), 0x12);
+
+        let (cpu, _, _) = step_bytes(&[0x98], |cpu| cpu.af = 0x0001);
+        assert_eq!(value(&cpu, "A"), 0xFF);
+        assert_eq!(value(&cpu, "F"), 0x93);
+
+        let (cpu, _, _) = step_bytes(&[0x98], |cpu| cpu.af = 0x8001);
+        assert_eq!(value(&cpu, "A"), 0x7F);
+        assert_eq!(value(&cpu, "F"), 0x16);
+
+        let (cpu, _, _) = step_bytes(&[0xA0], |cpu| {
+            cpu.af = 0xF028;
+            cpu.bc = 0x0F00;
+        });
+        assert_eq!(value(&cpu, "A"), 0x00);
+        assert_eq!(value(&cpu, "F"), 0x7C);
+
+        let (cpu, _, _) = step_bytes(&[0xA0], |cpu| {
+            cpu.af = 0xFF01;
+            cpu.bc = 0x0F00;
+        });
+        assert_eq!(value(&cpu, "A"), 0x0F);
+        assert_eq!(value(&cpu, "F"), 0x14);
+
+        let (cpu, _, _) = step_bytes(&[0xA0], |cpu| {
+            cpu.af = 0x8000;
+            cpu.bc = 0x8000;
+        });
+        assert_eq!(value(&cpu, "A"), 0x80);
+        assert_eq!(value(&cpu, "F"), 0x90);
+
+        let (cpu, _, _) = step_bytes(&[0xA8], |cpu| {
+            cpu.af = 0xFFFF;
+            cpu.bc = 0x0F00;
+        });
+        assert_eq!(value(&cpu, "A"), 0xF0);
+        assert_eq!(value(&cpu, "F"), 0xAC);
+
+        let (cpu, _, _) = step_bytes(&[0xA8], |cpu| {
+            cpu.af = 0x5500;
+            cpu.bc = 0x5500;
+        });
+        assert_eq!(value(&cpu, "A"), 0x00);
+        assert_eq!(value(&cpu, "F"), 0x44);
+
+        let (cpu, _, _) = step_bytes(&[0xB0], |cpu| cpu.af = 0x0013);
+        assert_eq!(value(&cpu, "A"), 0x00);
+        assert_eq!(value(&cpu, "F"), 0x44);
+
+        let (cpu, _, _) = step_bytes(&[0xB0], |cpu| {
+            cpu.af = 0x0100;
+            cpu.bc = 0x0200;
+        });
+        assert_eq!(value(&cpu, "A"), 0x03);
+        assert_eq!(value(&cpu, "F"), 0x04);
+
+        let (cpu, _, _) = step_bytes(&[0xB8], |cpu| {
+            cpu.af = 0x1028;
+            cpu.bc = 0x0100;
+        });
+        assert_eq!(value(&cpu, "A"), 0x10);
+        assert_eq!(value(&cpu, "F"), 0x3A);
+        assert_eq!(cpu.bc, 0x0100);
+
+        let (cpu, _, _) = step_bytes(&[0xB8], |cpu| {
+            cpu.af = 0x0000;
+            cpu.bc = 0x0100;
+        });
+        assert_eq!(value(&cpu, "A"), 0x00);
+        assert_eq!(value(&cpu, "F"), 0x93);
+
+        let (cpu, _, _) = step_bytes(&[0xB8], |cpu| {
+            cpu.af = 0x8000;
+            cpu.bc = 0x0100;
+        });
+        assert_eq!(value(&cpu, "A"), 0x80);
+        assert_eq!(value(&cpu, "F"), 0x16);
+
+        let (cpu, bus, cycles) = step_bytes(&[0xBE], |cpu| {
+            cpu.af = 0x1028;
+            cpu.hl = 0x0210;
+            cpu.write_byte(0x0210, 0x01);
+        });
+        assert_eq!(cycles, 7);
+        assert_eq!(value(&cpu, "A"), 0x10);
+        assert_eq!(value(&cpu, "F"), 0x3A);
+        assert_eq!(bus.borrow_mut().read(0x0210), 0x01);
     }
 }
