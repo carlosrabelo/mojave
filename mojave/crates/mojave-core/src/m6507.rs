@@ -75,7 +75,7 @@ impl Cpu for M6507 {
 #[cfg(test)]
 mod tests {
     use super::M6507;
-    use crate::{Bus, Cpu, Device, Memory};
+    use crate::{Bus, Cpu, Device, M6502, Memory};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -268,5 +268,119 @@ mod tests {
         assert_eq!(cpu.read_byte(0x0100), 0x10);
         assert_eq!(cpu.read_byte(0x01FF), 0x02);
         assert_eq!(cpu.read_byte(0x01FE), 0x34);
+    }
+
+    struct ModeCase<'a> {
+        mode: &'a str,
+        program: &'a [u8],
+        patches: &'a [(u16, u8)],
+    }
+
+    fn step_image(
+        wide: bool,
+        program: &[u8],
+        patches: &[(u16, u8)],
+    ) -> (Vec<crate::Register>, u32) {
+        let size = if wide { 0x10000 } else { 0x2000 };
+        let mut memory = Memory::new(size, false);
+        memory.load(if wide { 0xFFFC } else { 0x1FFC }, &[0x00, 0x10]);
+        memory.load(0x1000, program);
+        for (address, byte) in patches {
+            memory.load(usize::from(*address), &[*byte]);
+        }
+        let bus = Rc::new(RefCell::new(Bus::new()));
+        bus.borrow_mut()
+            .attach_memory(0, if wide { 0 } else { 0x2000 }, memory)
+            .unwrap();
+        let mut cpu: Box<dyn Cpu> = if wide {
+            Box::new(M6502::new())
+        } else {
+            Box::new(M6507::new())
+        };
+        cpu.set_bus(bus);
+        cpu.reset();
+        let cycles = cpu.step();
+        (cpu.registers(), cycles)
+    }
+
+    #[test]
+    fn each_addressing_mode_matches_the_6502_inside_the_window() {
+        let data = [(0x0040, 0x3C), (0x1234, 0x3C)];
+        let pointer = [(0x0200, 0x34), (0x0201, 0x12), (0x1234, 0x3C)];
+        let indexed = [(0x0010, 0x34), (0x0011, 0x12), (0x1234, 0x3C)];
+        let indirect = [(0x0020, 0x34), (0x0021, 0x12), (0x1234, 0x3C)];
+        let cases = [
+            ModeCase {
+                mode: "implied",
+                program: &[0xE8],
+                patches: &[],
+            },
+            ModeCase {
+                mode: "accumulator",
+                program: &[0x0A],
+                patches: &[],
+            },
+            ModeCase {
+                mode: "immediate",
+                program: &[0xA9, 0x80],
+                patches: &[],
+            },
+            ModeCase {
+                mode: "zero page",
+                program: &[0xA5, 0x40],
+                patches: &data,
+            },
+            ModeCase {
+                mode: "zero page,X",
+                program: &[0xB5, 0x40],
+                patches: &data,
+            },
+            ModeCase {
+                mode: "zero page,Y",
+                program: &[0xB6, 0x40],
+                patches: &data,
+            },
+            ModeCase {
+                mode: "absolute",
+                program: &[0xAD, 0x34, 0x12],
+                patches: &data,
+            },
+            ModeCase {
+                mode: "absolute,X",
+                program: &[0xBD, 0x34, 0x12],
+                patches: &data,
+            },
+            ModeCase {
+                mode: "absolute,Y",
+                program: &[0xB9, 0x34, 0x12],
+                patches: &data,
+            },
+            ModeCase {
+                mode: "indirect",
+                program: &[0x6C, 0x00, 0x02],
+                patches: &pointer,
+            },
+            ModeCase {
+                mode: "(zero page,X)",
+                program: &[0xA1, 0x10],
+                patches: &indexed,
+            },
+            ModeCase {
+                mode: "(zero page),Y",
+                program: &[0xB1, 0x20],
+                patches: &indirect,
+            },
+            ModeCase {
+                mode: "relative",
+                program: &[0xD0, 0x02],
+                patches: &[],
+            },
+        ];
+        for case in cases {
+            let (mos6502, cycles6502) = step_image(true, case.program, case.patches);
+            let (mos6507, cycles6507) = step_image(false, case.program, case.patches);
+            assert_eq!(cycles6507, cycles6502, "{}", case.mode);
+            assert_eq!(mos6507, mos6502, "{}", case.mode);
+        }
     }
 }
