@@ -6,7 +6,7 @@
 
 use std::io::Write;
 
-use crate::{LoadError, Registry, Roms, parse_load_bin};
+use crate::{LoadAt, Registry, Roms, parse_load_bin, resolve_load_at};
 
 const USAGE: &str = "\
 Usage: mojave [--machine ID] [--load-bin PATH[@ADDR]] [--dump-reg] [--dump-mem START END] [--help]
@@ -46,7 +46,7 @@ pub fn run(
         let _ = write!(stderr, "{USAGE}");
         return 1;
     };
-    if let Err(err) = check_loads(&options.loads) {
+    if let Err(err) = check_loads(&options.machine, &options.loads) {
         let _ = writeln!(stderr, "{err}");
         return 1;
     }
@@ -111,12 +111,16 @@ fn parse_hex(text: &str) -> Option<u16> {
     u16::from_str_radix(digits, 16).ok()
 }
 
-fn check_loads(loads: &[String]) -> Result<(), String> {
+fn check_loads(machine: &str, loads: &[String]) -> Result<(), String> {
     let roms = Roms::from_process().map_err(|err| err.to_string())?;
+    let registry = Registry::builtin();
+    let contract = registry.lookup(machine);
     for spec in loads {
         let load = parse_load_bin(spec).map_err(|err| err.to_string())?;
-        if load.address.is_none() {
-            return Err(LoadError::MissingAddress.to_string());
+        if !matches!(load.at, LoadAt::Address(_))
+            && let Some(contract) = contract
+        {
+            resolve_load_at(load.at, Some(contract)).map_err(|err| err.to_string())?;
         }
         let path = roms.expand(&load.path);
         std::fs::File::open(&path)

@@ -14,6 +14,9 @@ pub use args::run;
 pub use clock::{Clock, DEFAULT_FRAME_HZ};
 pub use config::Roms;
 pub use frame::step_for_frame;
-pub use load::{LoadBin, LoadError, apply_load_bins, apply_load_bins_with, parse_load_bin};
+pub use load::{
+    LoadAt, LoadBin, LoadError, apply_load_bins, apply_load_bins_for, apply_load_bins_with,
+    parse_load_bin, resolve_load_at,
+};
 pub use registry::{AddressRange, Contract, Registry};
 pub use session::run_until_halt;

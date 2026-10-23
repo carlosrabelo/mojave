@@ -1,19 +1,33 @@
 //! `--load-bin PATH` and `--load-bin PATH@ADDR`.
 //!
-//! `ADDR` is a hex guest address. A path that matches a `[roms]` alias expands
+//! `ADDR` is a hex guest address, `rom`, or `ram`. An omitted address uses the
+//! preset's default load address. A path that matches a `[roms]` alias expands
 //! before the file is opened. Bytes past the targeted device are dropped.
 
 use std::path::PathBuf;
 
 use mojave_core::Bus;
 
-use crate::Roms;
+use crate::{Contract, Roms};
 
-/// One `--load-bin` argument. `address` is absent when the argument has no `@`.
+/// Where a `--load-bin` image starts in the guest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadAt {
+    /// Hex address from `PATH@ADDR`.
+    Address(u16),
+    /// Start of the contract's `rom` range.
+    Rom,
+    /// Start of the contract's `ram` range.
+    Ram,
+    /// The contract's default load address. The argument had no `@`.
+    Default,
+}
+
+/// One `--load-bin` argument.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadBin {
     pub path: PathBuf,
-    pub address: Option<u16>,
+    pub at: LoadAt,
 }
 
 /// A `--load-bin` argument or file that cannot be applied.
@@ -52,17 +66,43 @@ impl std::error::Error for LoadError {
 }
 
 /// Split `PATH` or `PATH@ADDR` on the last `@`.
+///
+/// `rom` and `ram` stay symbolic until [`resolve_load_at`] sees a contract.
 pub fn parse_load_bin(arg: &str) -> Result<LoadBin, LoadError> {
     let Some((path, address)) = arg.rsplit_once('@') else {
         return Ok(LoadBin {
             path: PathBuf::from(arg),
-            address: None,
+            at: LoadAt::Default,
         });
+    };
+    let at = match address {
+        "rom" => LoadAt::Rom,
+        "ram" => LoadAt::Ram,
+        _ => LoadAt::Address(parse_hex_address(address)?),
     };
     Ok(LoadBin {
         path: PathBuf::from(path),
-        address: Some(parse_hex_address(address)?),
+        at,
     })
+}
+
+/// Guest address for `at`. `rom` and `ram` use the start of that contract range.
+pub fn resolve_load_at(at: LoadAt, contract: Option<&Contract>) -> Result<u16, LoadError> {
+    match at {
+        LoadAt::Address(address) => Ok(address),
+        LoadAt::Default => contract
+            .map(|contract| contract.default_load)
+            .ok_or(LoadError::MissingAddress),
+        LoadAt::Rom => alias_start(contract, "rom"),
+        LoadAt::Ram => alias_start(contract, "ram"),
+    }
+}
+
+fn alias_start(contract: Option<&Contract>, name: &str) -> Result<u16, LoadError> {
+    contract
+        .and_then(|contract| contract.load_alias(name))
+        .map(|range| range.start)
+        .ok_or_else(|| LoadError::Address(name.to_string()))
 }
 
 /// Read each argument and install it. A bad address or a missing file installs nothing.
@@ -73,13 +113,32 @@ pub fn apply_load_bins(bus: &mut Bus, args: &[&str]) -> Result<(), LoadError> {
 }
 
 /// Read each argument and install it, expanding paths through `roms`.
+///
+/// `rom`, `ram`, and an omitted address need a contract. Use [`apply_load_bins_for`].
 pub fn apply_load_bins_with(bus: &mut Bus, args: &[&str], roms: &Roms) -> Result<(), LoadError> {
+    apply_resolved(bus, args, roms, None)
+}
+
+/// Read each argument and install it using `contract` for `rom`, `ram`, and the default address.
+pub fn apply_load_bins_for(
+    bus: &mut Bus,
+    args: &[&str],
+    roms: &Roms,
+    contract: &Contract,
+) -> Result<(), LoadError> {
+    apply_resolved(bus, args, roms, Some(contract))
+}
+
+fn apply_resolved(
+    bus: &mut Bus,
+    args: &[&str],
+    roms: &Roms,
+    contract: Option<&Contract>,
+) -> Result<(), LoadError> {
     let mut images = Vec::with_capacity(args.len());
     for arg in args {
         let load = parse_load_bin(arg)?;
-        let Some(address) = load.address else {
-            return Err(LoadError::MissingAddress);
-        };
+        let address = resolve_load_at(load.at, contract)?;
         let path = roms.expand(&load.path);
         let bytes = std::fs::read(&path).map_err(|source| LoadError::File { path, source })?;
         images.push((address, bytes));
@@ -108,16 +167,20 @@ mod tests {
 
     use mojave_core::{Bus, Memory};
 
-    use super::{LoadError, apply_load_bins, apply_load_bins_with, parse_load_bin};
-    use crate::Roms;
+    use super::{
+        LoadAt, LoadError, apply_load_bins, apply_load_bins_for, apply_load_bins_with,
+        parse_load_bin,
+    };
+    use crate::{AddressRange, Contract, Roms};
 
     #[test]
     fn parse_splits_a_hex_address_on_the_last_at() {
         let load = parse_load_bin("dir/a@b@0x1A").unwrap();
         assert_eq!(load.path, PathBuf::from("dir/a@b"));
-        assert_eq!(load.address, Some(0x001A));
-        assert_eq!(parse_load_bin("rom.bin").unwrap().address, None);
-        assert!(parse_load_bin("rom.bin@rom").is_err());
+        assert_eq!(load.at, LoadAt::Address(0x001A));
+        assert_eq!(parse_load_bin("rom.bin").unwrap().at, LoadAt::Default);
+        assert_eq!(parse_load_bin("rom.bin@rom").unwrap().at, LoadAt::Rom);
+        assert_eq!(parse_load_bin("rom.bin@ram").unwrap().at, LoadAt::Ram);
         assert!(parse_load_bin("rom.bin@").is_err());
         assert!(parse_load_bin("rom.bin@10000").is_err());
     }
@@ -207,5 +270,62 @@ mod tests {
             roms.expand(std::path::Path::new("unknown")),
             PathBuf::from("unknown")
         );
+    }
+
+    fn unused_factory() -> mojave_core::Machine<Box<dyn mojave_core::Cpu>> {
+        unreachable!("the alias test does not build the machine");
+    }
+
+    #[test]
+    fn rom_and_ram_and_the_default_address_use_the_contract() {
+        let contract = Contract {
+            id: "fixture",
+            guest_cpu_clock_hz: 0,
+            default_load: 0x0200,
+            rom: Some(AddressRange {
+                start: 0x1000,
+                end_exclusive: 0x2000,
+            }),
+            ram: Some(AddressRange {
+                start: 0x4000,
+                end_exclusive: 0x5000,
+            }),
+            factory: unused_factory,
+        };
+        let rom_image = TempFile::new("rom-image", &[0x11, 0x22]);
+        let overlap = TempFile::new("overlap", &[0xAA]);
+        let ram_image = TempFile::new("ram-image", &[0x33]);
+        let default_image = TempFile::new("default-image", &[0x44]);
+        let rom_arg = rom_image.arg("rom");
+        let overlap_arg = overlap.arg("1001");
+        let ram_arg = ram_image.arg("ram");
+        let default_arg = default_image.0.display().to_string();
+        let mut bus = Bus::new();
+        bus.attach_memory(0, 0x5000, Memory::new(0x5000, true))
+            .unwrap();
+        let roms = Roms::empty();
+        apply_load_bins_for(
+            &mut bus,
+            &[&rom_arg, &overlap_arg, &ram_arg, &default_arg],
+            &roms,
+            &contract,
+        )
+        .unwrap();
+        assert_eq!(bus.read(0x1000), 0x11);
+        assert_eq!(bus.read(0x1001), 0xAA);
+        assert_eq!(bus.read(0x4000), 0x33);
+        assert_eq!(bus.read(0x0200), 0x44);
+
+        let mut without_rom = contract;
+        without_rom.rom = None;
+        let mut empty = Bus::new();
+        empty
+            .attach_memory(0, 0x2000, Memory::new(0x2000, false))
+            .unwrap();
+        assert!(matches!(
+            apply_load_bins_for(&mut empty, &[&rom_arg], &roms, &without_rom),
+            Err(LoadError::Address(_))
+        ));
+        assert_eq!(empty.read(0x1000), 0);
     }
 }
