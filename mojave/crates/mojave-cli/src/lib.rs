@@ -19,4 +19,4 @@ pub use load::{
     parse_load_bin, resolve_load_at,
 };
 pub use registry::{AddressRange, Contract, Registry};
-pub use session::run_until_halt;
+pub use session::{Loads, SessionError, run_loaded, run_until_halt};

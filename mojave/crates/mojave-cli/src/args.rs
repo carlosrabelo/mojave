@@ -6,7 +6,9 @@
 
 use std::io::Write;
 
-use crate::{LoadAt, Registry, Roms, parse_load_bin, resolve_load_at};
+use mojave_core::Tty;
+
+use crate::{LoadAt, Loads, Registry, Roms, parse_load_bin, resolve_load_at, run_loaded};
 
 const USAGE: &str = "\
 Usage: mojave [--machine ID] [--load-bin PATH[@ADDR]] [--dump-reg] [--dump-mem START END] [--help]
@@ -50,16 +52,34 @@ pub fn run(
         let _ = writeln!(stderr, "{err}");
         return 1;
     }
-    if lookup_machine(&options.machine).is_none() {
+    let registry = Registry::builtin();
+    let Some(contract) = registry.lookup(&options.machine).copied() else {
         let _ = writeln!(stderr, "unknown machine '{}'", options.machine);
+        return 1;
+    };
+    let roms = match Roms::from_process() {
+        Ok(roms) => roms,
+        Err(err) => {
+            let _ = writeln!(stderr, "{err}");
+            return 1;
+        }
+    };
+    let specs: Vec<&str> = options.loads.iter().map(String::as_str).collect();
+    let loads = Loads {
+        args: &specs,
+        roms: &roms,
+        contract: &contract,
+    };
+    let mut machine = contract.machine();
+    machine.set_guest_cpu_clock_hz(contract.guest_cpu_clock_hz);
+    let tty = Tty::new();
+    let stdin = std::io::stdin();
+    if let Err(err) = run_loaded(&mut machine, &loads, &tty, 0, &stdin, stdout) {
+        let _ = writeln!(stderr, "{err}");
         return 1;
     }
     let _accepted = (options.dump_reg, options.dump_mem);
     0
-}
-
-fn lookup_machine(id: &str) -> Option<()> {
-    Registry::builtin().lookup(id).map(|_| ())
 }
 
 fn parse(args: &[String]) -> Option<Options> {

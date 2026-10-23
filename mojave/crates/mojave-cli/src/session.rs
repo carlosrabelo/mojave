@@ -7,6 +7,65 @@ use std::os::fd::AsRawFd;
 
 use mojave_core::{Cpu, Machine, Tty};
 
+use crate::{Contract, LoadError, Roms, apply_load_bins_for};
+
+/// A load failed before the CPU ran, or the host stdout could not be written.
+#[derive(Debug)]
+pub enum SessionError {
+    /// One `--load-bin` could not be applied. No instruction has run.
+    Load(LoadError),
+    /// Draining the TTY to stdout failed.
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for SessionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Load(err) => write!(f, "{err}"),
+            Self::Io(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for SessionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Load(err) => Some(err),
+            Self::Io(err) => Some(err),
+        }
+    }
+}
+
+/// Images to install before the CPU runs.
+pub struct Loads<'a> {
+    pub args: &'a [&'a str],
+    pub roms: &'a Roms,
+    pub contract: &'a Contract,
+}
+
+/// Apply every load, then run until halt.
+///
+/// The CPU does not step until every load has been installed. A failed load
+/// leaves the CPU unstarted.
+pub fn run_loaded<C: Cpu>(
+    machine: &mut Machine<C>,
+    loads: &Loads<'_>,
+    tty: &Tty,
+    budget: u32,
+    stdin: &impl AsRawFd,
+    stdout: &mut impl Write,
+) -> Result<u64, SessionError> {
+    let bus = machine.bus();
+    apply_load_bins_for(
+        &mut bus.borrow_mut(),
+        loads.args,
+        loads.roms,
+        loads.contract,
+    )
+    .map_err(SessionError::Load)?;
+    run_until_halt(machine, tty, budget, stdin, stdout).map_err(SessionError::Io)
+}
+
 const POLLIN: i16 = 1;
 
 #[repr(C)]
@@ -167,5 +226,103 @@ mod tests {
         assert_eq!(machine.bus().borrow_mut().read(0), 0x11);
         assert_eq!(machine.bus().borrow_mut().read(0), 0x22);
         assert_eq!(machine.bus().borrow_mut().read(0), 0);
+    }
+
+    struct FirstRead {
+        bus: Option<SharedBus>,
+        seen: Vec<u8>,
+    }
+
+    impl Cpu for FirstRead {
+        fn step(&mut self) -> u32 {
+            let bus = self.bus.clone().expect("bus installed");
+            let mut bus = bus.borrow_mut();
+            self.seen.push(bus.read(0x1000));
+            self.seen.push(bus.read(0x1001));
+            1
+        }
+
+        fn halted(&self) -> bool {
+            !self.seen.is_empty()
+        }
+
+        fn bus_slot(&mut self) -> &mut Option<SharedBus> {
+            &mut self.bus
+        }
+    }
+
+    fn unused_factory() -> Machine<Box<dyn Cpu>> {
+        unreachable!("the load-order test does not build the contract machine");
+    }
+
+    #[test]
+    fn every_load_finishes_before_the_first_instruction() {
+        use std::path::PathBuf;
+
+        use mojave_core::Memory;
+
+        use crate::{AddressRange, Contract, Roms};
+
+        let contract = Contract {
+            id: "fixture",
+            guest_cpu_clock_hz: 0,
+            default_load: 0x1000,
+            rom: Some(AddressRange {
+                start: 0x1000,
+                end_exclusive: 0x2000,
+            }),
+            ram: None,
+            factory: unused_factory,
+        };
+        let dir = std::env::temp_dir();
+        let first = dir.join(format!("mojave-before-first-{}", std::process::id()));
+        let second = dir.join(format!("mojave-before-second-{}", std::process::id()));
+        std::fs::write(&first, [0x11, 0x22]).unwrap();
+        std::fs::write(&second, [0xAA]).unwrap();
+        let first_arg = format!("{}@1000", first.display());
+        let second_arg = format!("{}@1001", second.display());
+        let mut machine = Machine::new(FirstRead {
+            bus: None,
+            seen: Vec::new(),
+        });
+        machine
+            .attach_device(0x1000, 0x1004, Memory::new(4, true))
+            .unwrap();
+        let tty = Tty::new();
+        let (stdin, _write) = pipe().unwrap();
+        let mut stdout = Vec::new();
+        let roms = Roms::empty();
+        let args = [first_arg.as_str(), second_arg.as_str()];
+        let loads = super::Loads {
+            args: &args,
+            roms: &roms,
+            contract: &contract,
+        };
+        let spent = super::run_loaded(&mut machine, &loads, &tty, 0, &stdin, &mut stdout).unwrap();
+        assert_eq!(spent, 1);
+        assert_eq!(machine.cpu().seen, [0x11, 0xAA]);
+
+        let mut again = Machine::new(FirstRead {
+            bus: None,
+            seen: Vec::new(),
+        });
+        again
+            .attach_device(0x1000, 0x1004, Memory::new(4, false))
+            .unwrap();
+        let missing = format!(
+            "{}@1001",
+            PathBuf::from(&first).with_extension("missing").display()
+        );
+        let failed_args = [first_arg.as_str(), missing.as_str()];
+        let failed_loads = super::Loads {
+            args: &failed_args,
+            roms: &roms,
+            contract: &contract,
+        };
+        let failed = super::run_loaded(&mut again, &failed_loads, &tty, 0, &stdin, &mut stdout);
+        assert!(failed.is_err());
+        assert!(again.cpu().seen.is_empty());
+        assert_eq!(again.bus().borrow_mut().read(0x1000), 0);
+        let _removed = (std::fs::remove_file(first), std::fs::remove_file(second));
     }
 }
