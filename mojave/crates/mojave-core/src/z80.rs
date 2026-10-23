@@ -101,19 +101,15 @@ impl Cpu for Z80 {
     }
 
     fn step(&mut self) -> u32 {
-        let (address, entering_halt) = if self.halted {
-            (self.pc.wrapping_sub(1), false)
-        } else {
-            let address = self.pc;
-            self.pc = self.pc.wrapping_add(1);
-            (address, true)
-        };
-        let opcode = self.read_byte(address);
-        self.bump_r();
-        if entering_halt && opcode == 0x76 {
-            self.halted = true;
+        if self.halted {
+            let _opcode = self.read_byte(self.pc.wrapping_sub(1));
+            self.bump_r();
+            return 4;
         }
-        4
+        let opcode = self.read_byte(self.pc);
+        self.bump_r();
+        self.pc = self.pc.wrapping_add(1);
+        dispatch::PRIMARY[usize::from(opcode)](self)
     }
 
     fn halted(&self) -> bool {
@@ -164,6 +160,35 @@ impl Cpu for Z80 {
         };
         self.pages.refresh(&mut bus.borrow_mut());
     }
+}
+
+/// Primary opcode handlers. Prefix bytes stay in this table until their own tasks.
+mod dispatch {
+    use super::Z80;
+
+    pub(crate) type Handler = fn(&mut Z80) -> u32;
+
+    pub(crate) fn nop(_cpu: &mut Z80) -> u32 {
+        4
+    }
+
+    pub(crate) fn halt(cpu: &mut Z80) -> u32 {
+        cpu.halted = true;
+        4
+    }
+
+    pub(crate) fn primary_stub(_cpu: &mut Z80) -> u32 {
+        4
+    }
+
+    const fn table() -> [Handler; 256] {
+        let mut handlers = [primary_stub as Handler; 256];
+        handlers[0x00] = nop;
+        handlers[0x76] = halt;
+        handlers
+    }
+
+    pub(crate) static PRIMARY: [Handler; 256] = table();
 }
 
 #[cfg(test)]
@@ -395,5 +420,36 @@ mod tests {
         assert_eq!(cpu.pc, 1);
         assert_eq!(value(&cpu, "R"), 0x81);
         assert_eq!(seen.borrow().as_slice(), &[0, 0]);
+    }
+
+    #[test]
+    fn every_primary_opcode_is_bound_to_a_handler() {
+        use super::dispatch::{self, Handler};
+        use std::ptr::fn_addr_eq;
+
+        assert_eq!(dispatch::PRIMARY.len(), 256);
+        for opcode in 0u16..=255 {
+            let handler = dispatch::PRIMARY[usize::from(opcode)];
+            let expected: Handler = if opcode == 0x00 {
+                dispatch::nop
+            } else if opcode == 0x76 {
+                dispatch::halt
+            } else {
+                dispatch::primary_stub
+            };
+            assert!(fn_addr_eq(handler, expected));
+
+            let bus = Rc::new(RefCell::new(Bus::new()));
+            bus.borrow_mut()
+                .attach_memory(0x0000, 0x0001, Flat::new(1, false))
+                .unwrap();
+            bus.borrow_mut().write(0, opcode as u8);
+            let mut cpu = Z80::new();
+            cpu.set_bus(Rc::clone(&bus));
+            assert_eq!(cpu.step(), 4);
+            assert_eq!(cpu.pc, 1);
+            assert_eq!(cpu.halted(), opcode == 0x76);
+            assert_eq!(value(&cpu, "R"), 1);
+        }
     }
 }
