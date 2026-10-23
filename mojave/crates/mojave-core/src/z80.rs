@@ -1,6 +1,6 @@
 //! Z80 with the primary dispatch table.
-//! `NOP`, `HALT`, and the load, pair, and accumulator ops in `00`–`3F` are real.
-//! `DJNZ`, `JR`, and the rest of the map stay on the placeholder.
+//! `NOP`, `HALT`, the load and pair ops in `00`–`3F`, and `LD r,r'` are real.
+//! `DJNZ`, `JR`, and opcodes from `80` upward stay on the placeholder.
 
 use crate::{Cpu, Register, SharedBus};
 
@@ -196,7 +196,7 @@ impl Cpu for Z80 {
 
     fn step(&mut self) -> u32 {
         if self.halted {
-            let _opcode = self.read_byte(self.pc.wrapping_sub(1));
+            let _opcode = self.read_byte(self.pc);
             self.bump_r();
             return 4;
         }
@@ -280,6 +280,15 @@ mod dispatch {
     pub(crate) fn halt(cpu: &mut Z80) -> u32 {
         cpu.halted = true;
         4
+    }
+
+    /// `LD r,r'`. `(HL)` takes the memory timing. `0x76` is `HALT`, not this handler.
+    pub(crate) fn ld_r_r(cpu: &mut Z80) -> u32 {
+        let y = (cpu.opcode >> 3) & 7;
+        let z = cpu.opcode & 7;
+        let value = cpu.read_reg(z);
+        cpu.write_reg(y, value);
+        if y == 6 || z == 6 { 7 } else { 4 }
     }
 
     pub(crate) fn primary_stub(_cpu: &mut Z80) -> u32 {
@@ -595,6 +604,13 @@ mod dispatch {
             }
             opcode += 1;
         }
+        opcode = 0x40;
+        while opcode < 0x80 {
+            if opcode != 0x76 {
+                handlers[opcode as usize] = ld_r_r;
+            }
+            opcode += 1;
+        }
         handlers
     }
 
@@ -729,7 +745,7 @@ mod tests {
     fn nop_and_the_placeholder_take_four_cycles_and_increment_r() {
         let mut memory = Flat::new(0x400, false);
         memory.data[0] = 0x00;
-        memory.data[1] = 0x40;
+        memory.data[1] = 0x80;
         let reads = Rc::clone(&memory.reads);
         let bus = Rc::new(RefCell::new(Bus::new()));
         bus.borrow_mut()
@@ -804,7 +820,7 @@ mod tests {
     }
 
     #[test]
-    fn halt_rereads_the_opcode_and_keeps_pc() {
+    fn halt_fetches_the_byte_at_pc_and_leaves_pc() {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let bus = Rc::new(RefCell::new(Bus::new()));
         bus.borrow_mut()
@@ -829,7 +845,105 @@ mod tests {
         assert_eq!(cpu.step(), 4);
         assert_eq!(cpu.pc, 1);
         assert_eq!(value(&cpu, "R"), 0x81);
-        assert_eq!(seen.borrow().as_slice(), &[0, 0]);
+        assert_eq!(seen.borrow().as_slice(), &[0, 1]);
+    }
+
+    #[test]
+    fn a_halted_step_executes_nop_instead_of_the_next_opcode() {
+        let (mut cpu, _, cycles) = step_bytes(&[0x76, 0x3C], |cpu| {
+            cpu.af = 0x1000;
+            cpu.r = 0xFF;
+        });
+        assert_eq!(cycles, 4);
+        assert!(cpu.halted());
+        assert_eq!(cpu.pc, 1);
+        assert_eq!(value(&cpu, "A"), 0x10);
+        assert_eq!(value(&cpu, "R"), 0x80);
+
+        assert_eq!(cpu.step(), 4);
+        assert!(cpu.halted());
+        assert_eq!(cpu.pc, 1);
+        assert_eq!(value(&cpu, "A"), 0x10);
+        assert_eq!(value(&cpu, "F"), 0);
+        assert_eq!(value(&cpu, "R"), 0x81);
+    }
+
+    fn reg_byte(index: u8, bc: u16, de: u16, hl: u16, a: u8, mem: u8) -> u8 {
+        match index {
+            0 => (bc >> 8) as u8,
+            1 => bc as u8,
+            2 => (de >> 8) as u8,
+            3 => de as u8,
+            4 => (hl >> 8) as u8,
+            5 => hl as u8,
+            6 => mem,
+            _ => a,
+        }
+    }
+
+    #[test]
+    fn ld_r_r_copies_the_source_and_halt_is_not_a_load() {
+        let bc = 0x1021u16;
+        let de = 0x3243u16;
+        let hl = 0x0250u16;
+        let a = 0x87u8;
+        let mem = 0x65u8;
+        let f = 0xD7u8;
+
+        for opcode in 0x40u8..=0x7F {
+            if opcode == 0x76 {
+                continue;
+            }
+            let y = (opcode >> 3) & 7;
+            let z = opcode & 7;
+            let source = reg_byte(z, bc, de, hl, a, mem);
+            let (mut bc2, mut de2, mut hl2, mut a2, mut mem2) = (bc, de, hl, a, mem);
+            match y {
+                0 => bc2 = (bc2 & 0x00FF) | (u16::from(source) << 8),
+                1 => bc2 = (bc2 & 0xFF00) | u16::from(source),
+                2 => de2 = (de2 & 0x00FF) | (u16::from(source) << 8),
+                3 => de2 = (de2 & 0xFF00) | u16::from(source),
+                4 => hl2 = (hl2 & 0x00FF) | (u16::from(source) << 8),
+                5 => hl2 = (hl2 & 0xFF00) | u16::from(source),
+                6 => mem2 = source,
+                _ => a2 = source,
+            }
+            let (cpu, bus, cycles) = step_bytes(&[opcode], |cpu| {
+                cpu.bc = bc;
+                cpu.de = de;
+                cpu.hl = hl;
+                cpu.af = (u16::from(a) << 8) | u16::from(f);
+                cpu.sp = 0x1111;
+                cpu.ix = 0x2222;
+                cpu.iy = 0x3333;
+                cpu.write_byte(hl, mem);
+            });
+            let expected = if y == 6 || z == 6 { 7 } else { 4 };
+            assert_eq!(cycles, expected, "{opcode:#04x}");
+            assert_eq!(cpu.pc, 1, "{opcode:#04x}");
+            assert!(!cpu.halted(), "{opcode:#04x}");
+            assert_eq!(cpu.bc, bc2, "{opcode:#04x}");
+            assert_eq!(cpu.de, de2, "{opcode:#04x}");
+            assert_eq!(cpu.hl, hl2, "{opcode:#04x}");
+            assert_eq!(cpu.af, (u16::from(a2) << 8) | u16::from(f), "{opcode:#04x}");
+            assert_eq!(cpu.sp, 0x1111, "{opcode:#04x}");
+            assert_eq!(cpu.ix, 0x2222, "{opcode:#04x}");
+            assert_eq!(cpu.iy, 0x3333, "{opcode:#04x}");
+            assert_eq!(bus.borrow_mut().read(hl), mem2, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "R"), 1, "{opcode:#04x}");
+        }
+
+        let (cpu, bus, cycles) = step_bytes(&[0x76], |cpu| {
+            cpu.hl = hl;
+            cpu.af = (u16::from(a) << 8) | u16::from(f);
+            cpu.write_byte(hl, mem);
+        });
+        assert_eq!(cycles, 4);
+        assert!(cpu.halted());
+        assert_eq!(cpu.pc, 1);
+        assert_eq!(cpu.hl, hl);
+        assert_eq!(cpu.af, (u16::from(a) << 8) | u16::from(f));
+        assert_eq!(bus.borrow_mut().read(hl), mem);
     }
 
     #[test]
@@ -848,6 +962,8 @@ mod tests {
                 && !matches!(opcode, 0x10 | 0x18 | 0x20 | 0x28 | 0x30 | 0x38)
             {
                 dispatch::loads_and_pairs
+            } else if (0x40..0x80).contains(&opcode) && opcode != 0x76 {
+                dispatch::ld_r_r
             } else {
                 dispatch::primary_stub
             };
