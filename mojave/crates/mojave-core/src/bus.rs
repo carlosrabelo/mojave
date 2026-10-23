@@ -30,6 +30,21 @@ struct PortMapping {
     device: Box<dyn PortDevice>,
 }
 
+/// Cached pointers for one 1 KiB page. Null means that path misses.
+pub(crate) struct PagePointer {
+    pub read: *mut u8,
+    pub write: *mut u8,
+}
+
+impl PagePointer {
+    fn miss() -> Self {
+        Self {
+            read: std::ptr::null_mut(),
+            write: std::ptr::null_mut(),
+        }
+    }
+}
+
 /// Memory and port address spaces.
 pub struct Bus {
     memory: Vec<Mapping>,
@@ -84,6 +99,41 @@ impl Bus {
     pub fn write(&mut self, address: u16, value: u8) {
         if let Some((index, offset)) = self.locate(address) {
             self.memory[index].device.write(offset, value);
+        }
+    }
+
+    /// Pointers for the 1 KiB page that starts at `page_start`.
+    ///
+    /// The page is cached when one mapping covers that byte and the last byte
+    /// of the page, and `direct_pointer` of the first byte is non-null. A
+    /// read-only mapping leaves the write pointer null.
+    pub(crate) fn page_pointer(&mut self, page_start: u16) -> PagePointer {
+        let last = page_start | 0x03FF;
+        let Some((start_index, offset)) = self.locate(page_start) else {
+            return PagePointer::miss();
+        };
+        let Some((end_index, _)) = self.locate(last) else {
+            return PagePointer::miss();
+        };
+        if start_index != end_index {
+            return PagePointer::miss();
+        }
+        let pointer = self.memory[start_index]
+            .device
+            .direct_pointer(usize::from(offset));
+        if pointer.is_null() {
+            return PagePointer::miss();
+        }
+        if self.memory[start_index].device.is_read_only() {
+            PagePointer {
+                read: pointer,
+                write: std::ptr::null_mut(),
+            }
+        } else {
+            PagePointer {
+                read: pointer,
+                write: pointer,
+            }
         }
     }
 

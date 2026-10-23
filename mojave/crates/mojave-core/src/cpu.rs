@@ -51,6 +51,52 @@ pub trait Cpu {
     fn update_page_table(&mut self) {}
 }
 
+/// Sixty-four 1 KiB pages. A null pointer is a miss and uses the bus.
+pub(crate) struct PageTable {
+    read: [*mut u8; 64],
+    write: [*mut u8; 64],
+}
+
+impl PageTable {
+    pub(crate) fn new() -> Self {
+        Self {
+            read: [std::ptr::null_mut(); 64],
+            write: [std::ptr::null_mut(); 64],
+        }
+    }
+
+    pub(crate) fn refresh(&mut self, bus: &mut Bus) {
+        for page in 0..64 {
+            let window = bus.page_pointer((page as u16) << 10);
+            self.read[page] = window.read;
+            self.write[page] = window.write;
+        }
+    }
+
+    pub(crate) fn read(&self, bus: &mut Bus, address: u16) -> u8 {
+        let page = usize::from(address >> 10);
+        let offset = usize::from(address & 0x03FF);
+        let pointer = self.read[page];
+        if pointer.is_null() {
+            bus.read(address)
+        } else {
+            // The pointer is the first byte of this page inside one flat mapping.
+            unsafe { *pointer.add(offset) }
+        }
+    }
+
+    pub(crate) fn write(&self, bus: &mut Bus, address: u16, value: u8) {
+        let page = usize::from(address >> 10);
+        let offset = usize::from(address & 0x03FF);
+        let pointer = self.write[page];
+        if pointer.is_null() {
+            bus.write(address, value);
+        } else {
+            unsafe { *pointer.add(offset) = value }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Cpu, Register, SharedBus};

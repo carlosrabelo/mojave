@@ -8,6 +8,7 @@ pub mod device;
 pub mod machine;
 pub mod memory;
 pub mod port;
+pub mod z80;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -18,6 +19,7 @@ pub use device::Device;
 pub use machine::Machine;
 pub use memory::Memory;
 pub use port::PortDevice;
+pub use z80::Z80;
 
 #[cfg(test)]
 mod tests {
