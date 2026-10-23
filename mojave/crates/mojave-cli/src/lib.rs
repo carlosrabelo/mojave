@@ -5,9 +5,11 @@
 mod args;
 mod config;
 mod load;
+mod registry;
 mod session;
 
 pub use args::run;
 pub use config::Roms;
 pub use load::{LoadBin, LoadError, apply_load_bins, apply_load_bins_with, parse_load_bin};
+pub use registry::{AddressRange, Contract, Registry};
 pub use session::run_until_halt;

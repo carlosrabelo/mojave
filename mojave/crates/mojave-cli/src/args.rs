@@ -6,7 +6,7 @@
 
 use std::io::Write;
 
-use crate::{LoadError, Roms, parse_load_bin};
+use crate::{LoadError, Registry, Roms, parse_load_bin};
 
 const USAGE: &str = "\
 Usage: mojave [--machine ID] [--load-bin PATH[@ADDR]] [--dump-reg] [--dump-mem START END] [--help]
@@ -58,9 +58,8 @@ pub fn run(
     0
 }
 
-/// No preset is registered yet, so every id misses.
-fn lookup_machine(_id: &str) -> Option<()> {
-    None
+fn lookup_machine(id: &str) -> Option<()> {
+    Registry::builtin().lookup(id).map(|_| ())
 }
 
 fn parse(args: &[String]) -> Option<Options> {

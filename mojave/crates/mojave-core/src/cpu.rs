@@ -51,6 +51,36 @@ pub trait Cpu {
     fn update_page_table(&mut self) {}
 }
 
+impl Cpu for Box<dyn Cpu> {
+    fn reset(&mut self) {
+        (**self).reset();
+    }
+
+    fn step(&mut self) -> u32 {
+        (**self).step()
+    }
+
+    fn halted(&self) -> bool {
+        (**self).halted()
+    }
+
+    fn registers(&self) -> Vec<Register> {
+        (**self).registers()
+    }
+
+    fn set_bus(&mut self, bus: SharedBus) {
+        (**self).set_bus(bus);
+    }
+
+    fn bus_slot(&mut self) -> &mut Option<SharedBus> {
+        (**self).bus_slot()
+    }
+
+    fn update_page_table(&mut self) {
+        (**self).update_page_table();
+    }
+}
+
 /// Sixty-four 1 KiB pages. A null pointer is a miss and uses the bus.
 pub(crate) struct PageTable {
     read: [*mut u8; 64],

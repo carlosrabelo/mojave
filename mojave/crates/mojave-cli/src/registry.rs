@@ -1,0 +1,138 @@
+//! Preset contracts. The builtin list is empty until a preset is registered.
+
+use mojave_core::{Cpu, Machine};
+
+/// Half-open guest address range. `end_exclusive` is the first address outside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AddressRange {
+    pub start: u16,
+    pub end_exclusive: u16,
+}
+
+/// One preset: identity, clock, load address, optional `rom` and `ram` ranges, and a machine factory.
+#[derive(Clone, Copy)]
+pub struct Contract {
+    pub id: &'static str,
+    pub guest_cpu_clock_hz: u32,
+    pub default_load: u16,
+    pub rom: Option<AddressRange>,
+    pub ram: Option<AddressRange>,
+    pub factory: fn() -> Machine<Box<dyn Cpu>>,
+}
+
+impl Contract {
+    /// Build the machine this contract describes.
+    pub fn machine(&self) -> Machine<Box<dyn Cpu>> {
+        (self.factory)()
+    }
+
+    /// Address range for the load alias `rom` or `ram`.
+    pub fn load_alias(&self, name: &str) -> Option<AddressRange> {
+        match name {
+            "rom" => self.rom,
+            "ram" => self.ram,
+            _ => None,
+        }
+    }
+}
+
+/// Contracts known to this build. Lookup returns the first id match.
+pub struct Registry {
+    contracts: Vec<Contract>,
+}
+
+impl Registry {
+    /// Registry holding `contracts` in lookup order.
+    pub fn new(contracts: Vec<Contract>) -> Self {
+        Self { contracts }
+    }
+
+    /// No presets. Every lookup misses.
+    pub fn builtin() -> Self {
+        Self::new(Vec::new())
+    }
+
+    /// The contract whose id is `id`.
+    pub fn lookup(&self, id: &str) -> Option<&Contract> {
+        self.contracts.iter().find(|contract| contract.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mojave_core::{Cpu, Machine, SharedBus};
+
+    use super::{AddressRange, Contract, Registry};
+
+    struct Idle {
+        bus: Option<SharedBus>,
+    }
+
+    impl Cpu for Idle {
+        fn step(&mut self) -> u32 {
+            1
+        }
+
+        fn halted(&self) -> bool {
+            true
+        }
+
+        fn bus_slot(&mut self) -> &mut Option<SharedBus> {
+            &mut self.bus
+        }
+    }
+
+    fn factory() -> Machine<Box<dyn Cpu>> {
+        Machine::new(Box::new(Idle { bus: None }))
+    }
+
+    fn fixture() -> Contract {
+        Contract {
+            id: "fixture",
+            guest_cpu_clock_hz: 123,
+            default_load: 0x8000,
+            rom: Some(AddressRange {
+                start: 0x0000,
+                end_exclusive: 0x2000,
+            }),
+            ram: Some(AddressRange {
+                start: 0x4000,
+                end_exclusive: 0x8000,
+            }),
+            factory,
+        }
+    }
+
+    #[test]
+    fn the_builtin_registry_has_no_preset() {
+        let registry = Registry::builtin();
+        assert!(registry.lookup("z80").is_none());
+        assert!(registry.lookup("m6502").is_none());
+        assert!(registry.lookup("m6507").is_none());
+    }
+
+    #[test]
+    fn lookup_returns_the_clock_the_load_address_and_the_rom_and_ram_ranges() {
+        let registry = Registry::new(vec![fixture()]);
+        let contract = registry.lookup("fixture").unwrap();
+        assert_eq!(contract.guest_cpu_clock_hz, 123);
+        assert_eq!(contract.default_load, 0x8000);
+        assert_eq!(
+            contract.load_alias("rom"),
+            Some(AddressRange {
+                start: 0x0000,
+                end_exclusive: 0x2000,
+            })
+        );
+        assert_eq!(
+            contract.load_alias("ram"),
+            Some(AddressRange {
+                start: 0x4000,
+                end_exclusive: 0x8000,
+            })
+        );
+        assert!(contract.load_alias("cart").is_none());
+        assert!(contract.machine().cpu().halted());
+        assert!(registry.lookup("z80").is_none());
+    }
+}
