@@ -1,8 +1,8 @@
 //! MOS 6502. Addressing, dispatch, loads, stores, transfers, ALU, compare, `BIT`,
-//! increment, decrement, shifts, jumps, branches, flags, and interrupts are real.
+//! increment, decrement, shifts, jumps, branches, flags, interrupts, and the
+//! unofficial NMOS opcodes are real.
 //!
-//! Other handlers keep the placeholder effect until their task. Unofficial opcodes
-//! stay on that placeholder. IRQ and NMI are stored and ignored until their task.
+//! `PHA`, `PHP`, `PLA`, and `PLP` keep the placeholder effect.
 
 use crate::{Cpu, Register, SharedBus};
 
@@ -135,16 +135,20 @@ fn set_nz(cpu: &mut M6502, value: u8) {
 }
 
 fn alu(cpu: &mut M6502) -> u32 {
-    let (mode, base) = match cpu.opcode & 0x1F {
-        0x09 => (AddressMode::Immediate, 2),
-        0x05 => (AddressMode::ZeroPage, 3),
-        0x15 => (AddressMode::ZeroPageX, 4),
-        0x0D => (AddressMode::Absolute, 4),
-        0x1D => (AddressMode::AbsoluteX, 4),
-        0x19 => (AddressMode::AbsoluteY, 4),
-        0x01 => (AddressMode::IndexedIndirect, 6),
-        0x11 => (AddressMode::IndirectIndexed, 5),
-        _ => (AddressMode::Implied, 2),
+    let (mode, base) = if cpu.opcode == 0xEB {
+        (AddressMode::Immediate, 2)
+    } else {
+        match cpu.opcode & 0x1F {
+            0x09 => (AddressMode::Immediate, 2),
+            0x05 => (AddressMode::ZeroPage, 3),
+            0x15 => (AddressMode::ZeroPageX, 4),
+            0x0D => (AddressMode::Absolute, 4),
+            0x1D => (AddressMode::AbsoluteX, 4),
+            0x19 => (AddressMode::AbsoluteY, 4),
+            0x01 => (AddressMode::IndexedIndirect, 6),
+            0x11 => (AddressMode::IndirectIndexed, 5),
+            _ => (AddressMode::Implied, 2),
+        }
     };
     let operand = cpu.operand(mode, false);
     let value = if matches!(mode, AddressMode::Immediate) {
@@ -277,9 +281,14 @@ fn compare(cpu: &mut M6502) -> u32 {
         0xC0 | 0xC4 | 0xCC => cpu.y,
         _ => cpu.a,
     };
+    set_compare(cpu, register, value);
+    base + operand.extra
+}
+
+fn set_compare(cpu: &mut M6502, register: u8, value: u8) {
     let difference = register.wrapping_sub(value);
     cpu.p &= !(FLAG_N | FLAG_Z | FLAG_C);
-    if difference & FLAG_N != 0 {
+    if (difference & FLAG_N) != 0 {
         cpu.p |= FLAG_N;
     }
     if difference == 0 {
@@ -288,7 +297,13 @@ fn compare(cpu: &mut M6502) -> u32 {
     if register >= value {
         cpu.p |= FLAG_C;
     }
-    base + operand.extra
+}
+
+fn set_carry(cpu: &mut M6502, carry: bool) {
+    cpu.p &= !FLAG_C;
+    if carry {
+        cpu.p |= FLAG_C;
+    }
 }
 
 fn bit(cpu: &mut M6502) -> u32 {
@@ -497,7 +512,191 @@ fn take_interrupt(cpu: &mut M6502) -> Option<u32> {
     None
 }
 
-fn unofficial(_cpu: &mut M6502) -> u32 {
+fn rmw_alu(cpu: &mut M6502) -> u32 {
+    let (mode, base) = match cpu.opcode & 0x1F {
+        0x03 => (AddressMode::IndexedIndirect, 8),
+        0x07 => (AddressMode::ZeroPage, 5),
+        0x0F => (AddressMode::Absolute, 6),
+        0x13 => (AddressMode::IndirectIndexed, 8),
+        0x17 => (AddressMode::ZeroPageX, 6),
+        0x1B => (AddressMode::AbsoluteY, 7),
+        _ => (AddressMode::AbsoluteX, 7),
+    };
+    let operand = cpu.operand(mode, true);
+    let value = cpu.read_byte(operand.address);
+    let carry_in = cpu.p & FLAG_C;
+    match cpu.opcode & 0xE0 {
+        0x00 => {
+            let result = value << 1;
+            cpu.write_byte(operand.address, result);
+            cpu.a |= result;
+            set_nz(cpu, cpu.a);
+            set_carry(cpu, (value & FLAG_N) != 0);
+        }
+        0x20 => {
+            let result = (value << 1) | carry_in;
+            cpu.write_byte(operand.address, result);
+            cpu.a &= result;
+            set_nz(cpu, cpu.a);
+            set_carry(cpu, (value & FLAG_N) != 0);
+        }
+        0x40 => {
+            let result = value >> 1;
+            cpu.write_byte(operand.address, result);
+            cpu.a ^= result;
+            set_nz(cpu, cpu.a);
+            set_carry(cpu, (value & FLAG_C) != 0);
+        }
+        0x60 => {
+            let rotated = (value >> 1) | (carry_in << 7);
+            cpu.write_byte(operand.address, rotated);
+            set_carry(cpu, (value & FLAG_C) != 0);
+            add_operand(cpu, rotated, false);
+        }
+        0xC0 => {
+            let result = value.wrapping_sub(1);
+            cpu.write_byte(operand.address, result);
+            set_compare(cpu, cpu.a, result);
+        }
+        _ => {
+            let result = value.wrapping_add(1);
+            cpu.write_byte(operand.address, result);
+            add_operand(cpu, result, true);
+        }
+    }
+    base
+}
+
+fn unofficial_nop(cpu: &mut M6502) -> u32 {
+    let (mode, base) = match cpu.opcode {
+        0x80 | 0x82 | 0x89 | 0xC2 | 0xE2 => (AddressMode::Immediate, 2),
+        0x04 | 0x44 | 0x64 => (AddressMode::ZeroPage, 3),
+        0x14 | 0x34 | 0x54 | 0x74 | 0xD4 | 0xF4 => (AddressMode::ZeroPageX, 4),
+        0x0C => (AddressMode::Absolute, 4),
+        0x1C | 0x3C | 0x5C | 0x7C | 0xDC | 0xFC => (AddressMode::AbsoluteX, 4),
+        _ => (AddressMode::Implied, 2),
+    };
+    let operand = cpu.operand(mode, false);
+    if !matches!(mode, AddressMode::Implied | AddressMode::Immediate) {
+        let _ = cpu.read_byte(operand.address);
+    }
+    base + operand.extra
+}
+
+fn kil(cpu: &mut M6502) -> u32 {
+    cpu.pc = cpu.pc.wrapping_sub(1);
+    cpu.halted = true;
+    2
+}
+
+fn lax(cpu: &mut M6502) -> u32 {
+    let (mode, base) = match cpu.opcode {
+        0xA7 => (AddressMode::ZeroPage, 3),
+        0xB7 => (AddressMode::ZeroPageY, 4),
+        0xAF => (AddressMode::Absolute, 4),
+        0xBF => (AddressMode::AbsoluteY, 4),
+        0xA3 => (AddressMode::IndexedIndirect, 6),
+        _ => (AddressMode::IndirectIndexed, 5),
+    };
+    let operand = cpu.operand(mode, false);
+    let value = cpu.read_byte(operand.address);
+    cpu.a = value;
+    cpu.x = value;
+    set_nz(cpu, value);
+    base + operand.extra
+}
+
+fn sax(cpu: &mut M6502) -> u32 {
+    let (mode, base) = match cpu.opcode {
+        0x87 => (AddressMode::ZeroPage, 3),
+        0x97 => (AddressMode::ZeroPageY, 4),
+        0x8F => (AddressMode::Absolute, 4),
+        _ => (AddressMode::IndexedIndirect, 6),
+    };
+    let operand = cpu.operand(mode, true);
+    cpu.write_byte(operand.address, cpu.a & cpu.x);
+    base
+}
+
+fn anc(cpu: &mut M6502) -> u32 {
+    let value = cpu.operand(AddressMode::Immediate, false).address as u8;
+    cpu.a &= value;
+    set_nz(cpu, cpu.a);
+    set_carry(cpu, (cpu.a & FLAG_N) != 0);
+    2
+}
+
+fn alr(cpu: &mut M6502) -> u32 {
+    let value = cpu.operand(AddressMode::Immediate, false).address as u8;
+    let anded = cpu.a & value;
+    cpu.a = anded >> 1;
+    set_nz(cpu, cpu.a);
+    set_carry(cpu, (anded & FLAG_C) != 0);
+    2
+}
+
+fn arr(cpu: &mut M6502) -> u32 {
+    let value = cpu.operand(AddressMode::Immediate, false).address as u8;
+    let anded = cpu.a & value;
+    let result = (anded >> 1) | ((cpu.p & FLAG_C) << 7);
+    cpu.a = result;
+    let bit6 = (result & 0x40) != 0;
+    let bit5 = (result & 0x20) != 0;
+    set_nz(cpu, result);
+    set_carry(cpu, bit6);
+    cpu.p &= !FLAG_V;
+    if bit6 != bit5 {
+        cpu.p |= FLAG_V;
+    }
+    2
+}
+
+fn axs(cpu: &mut M6502) -> u32 {
+    let value = cpu.operand(AddressMode::Immediate, false).address as u8;
+    let combined = cpu.a & cpu.x;
+    set_compare(cpu, combined, value);
+    cpu.x = combined.wrapping_sub(value);
+    2
+}
+
+fn las(cpu: &mut M6502) -> u32 {
+    let operand = cpu.operand(AddressMode::AbsoluteY, false);
+    let value = cpu.read_byte(operand.address) & cpu.sp;
+    cpu.a = value;
+    cpu.x = value;
+    cpu.sp = value;
+    set_nz(cpu, value);
+    4 + operand.extra
+}
+
+fn high_store(cpu: &mut M6502) -> u32 {
+    let (mode, base, source) = match cpu.opcode {
+        0x93 => (AddressMode::IndirectIndexed, 6, cpu.a & cpu.x),
+        0x9C => (AddressMode::AbsoluteX, 5, cpu.y),
+        0x9E => (AddressMode::AbsoluteY, 5, cpu.x),
+        0x9B => {
+            cpu.sp = cpu.a & cpu.x;
+            (AddressMode::AbsoluteY, 5, cpu.sp)
+        }
+        _ => (AddressMode::AbsoluteY, 5, cpu.a & cpu.x),
+    };
+    let operand = cpu.operand(mode, true);
+    let written = source & ((operand.address >> 8) as u8).wrapping_add(1);
+    cpu.write_byte(operand.address, written);
+    base
+}
+
+fn unstable(cpu: &mut M6502) -> u32 {
+    let value = cpu.operand(AddressMode::Immediate, false).address as u8;
+    let mut result = cpu.a & 0xEE;
+    if cpu.opcode == 0x8B {
+        result &= cpu.x;
+    }
+    cpu.a = result & value;
+    if cpu.opcode == 0xAB {
+        cpu.x = cpu.a;
+    }
+    set_nz(cpu, cpu.a);
     2
 }
 
@@ -509,10 +708,10 @@ const STORES: [u8; 13] = [
     0x81, 0x84, 0x85, 0x86, 0x8C, 0x8D, 0x8E, 0x91, 0x94, 0x95, 0x96, 0x99, 0x9D,
 ];
 const TRANSFERS: [u8; 6] = [0x8A, 0x98, 0x9A, 0xA8, 0xAA, 0xBA];
-const ALU: [u8; 40] = [
+const ALU: [u8; 41] = [
     0x01, 0x05, 0x09, 0x0D, 0x11, 0x15, 0x19, 0x1D, 0x21, 0x25, 0x29, 0x2D, 0x31, 0x35, 0x39, 0x3D,
     0x41, 0x45, 0x49, 0x4D, 0x51, 0x55, 0x59, 0x5D, 0x61, 0x65, 0x69, 0x6D, 0x71, 0x75, 0x79, 0x7D,
-    0xE1, 0xE5, 0xE9, 0xED, 0xF1, 0xF5, 0xF9, 0xFD,
+    0xE1, 0xE5, 0xE9, 0xEB, 0xED, 0xF1, 0xF5, 0xF9, 0xFD,
 ];
 const COMPARES: [u8; 14] = [
     0xC0, 0xC1, 0xC4, 0xC5, 0xC9, 0xCC, 0xCD, 0xD1, 0xD5, 0xD9, 0xDD, 0xE0, 0xE4, 0xEC,
@@ -529,6 +728,24 @@ const JUMPS: [u8; 4] = [0x20, 0x4C, 0x60, 0x6C];
 const BRANCHES: [u8; 8] = [0x10, 0x30, 0x50, 0x70, 0x90, 0xB0, 0xD0, 0xF0];
 const FLAGS: [u8; 7] = [0x18, 0x38, 0x58, 0x78, 0xB8, 0xD8, 0xF8];
 const STACKS: [u8; 4] = [0x08, 0x28, 0x48, 0x68];
+const NOPS: [u8; 27] = [
+    0x04, 0x0C, 0x14, 0x1A, 0x1C, 0x34, 0x3A, 0x3C, 0x44, 0x54, 0x5A, 0x5C, 0x64, 0x74, 0x7A, 0x7C,
+    0x80, 0x82, 0x89, 0xC2, 0xD4, 0xDA, 0xDC, 0xE2, 0xF4, 0xFA, 0xFC,
+];
+const KILS: [u8; 12] = [
+    0x02, 0x12, 0x22, 0x32, 0x42, 0x52, 0x62, 0x72, 0x92, 0xB2, 0xD2, 0xF2,
+];
+const LAXS: [u8; 6] = [0xA3, 0xA7, 0xAF, 0xB3, 0xB7, 0xBF];
+const SAXS: [u8; 4] = [0x83, 0x87, 0x8F, 0x97];
+const SLOS: [u8; 7] = [0x03, 0x07, 0x0F, 0x13, 0x17, 0x1B, 0x1F];
+const RLAS: [u8; 7] = [0x23, 0x27, 0x2F, 0x33, 0x37, 0x3B, 0x3F];
+const SRES: [u8; 7] = [0x43, 0x47, 0x4F, 0x53, 0x57, 0x5B, 0x5F];
+const RRAS: [u8; 7] = [0x63, 0x67, 0x6F, 0x73, 0x77, 0x7B, 0x7F];
+const DCPS: [u8; 7] = [0xC3, 0xC7, 0xCF, 0xD3, 0xD7, 0xDB, 0xDF];
+const ISCS: [u8; 7] = [0xE3, 0xE7, 0xEF, 0xF3, 0xF7, 0xFB, 0xFF];
+const ANCS: [u8; 2] = [0x0B, 0x2B];
+const HIGHS: [u8; 5] = [0x93, 0x9B, 0x9C, 0x9E, 0x9F];
+const UNSTABLES: [u8; 2] = [0x8B, 0xAB];
 
 const fn bind(mut handlers: [Handler; 256], opcodes: &[u8], handler: Handler) -> [Handler; 256] {
     let mut index = 0;
@@ -540,7 +757,7 @@ const fn bind(mut handlers: [Handler; 256], opcodes: &[u8], handler: Handler) ->
 }
 
 const fn table() -> [Handler; 256] {
-    let handlers = [unofficial as Handler; 256];
+    let handlers = [nop as Handler; 256];
     let handlers = bind(handlers, &LOADS, load);
     let handlers = bind(handlers, &STORES, store);
     let handlers = bind(handlers, &TRANSFERS, transfer);
@@ -555,12 +772,29 @@ const fn table() -> [Handler; 256] {
     let handlers = bind(handlers, &FLAGS, flag);
     let handlers = bind(handlers, &STACKS, stack);
     let handlers = bind(handlers, &[0x40], rti);
-    bind(handlers, &[0xEA], nop)
+    let handlers = bind(handlers, &[0xEA], nop);
+    let handlers = bind(handlers, &NOPS, unofficial_nop);
+    let handlers = bind(handlers, &KILS, kil);
+    let handlers = bind(handlers, &LAXS, lax);
+    let handlers = bind(handlers, &SAXS, sax);
+    let handlers = bind(handlers, &SLOS, rmw_alu);
+    let handlers = bind(handlers, &RLAS, rmw_alu);
+    let handlers = bind(handlers, &SRES, rmw_alu);
+    let handlers = bind(handlers, &RRAS, rmw_alu);
+    let handlers = bind(handlers, &DCPS, rmw_alu);
+    let handlers = bind(handlers, &ISCS, rmw_alu);
+    let handlers = bind(handlers, &ANCS, anc);
+    let handlers = bind(handlers, &[0x4B], alr);
+    let handlers = bind(handlers, &[0x6B], arr);
+    let handlers = bind(handlers, &[0xCB], axs);
+    let handlers = bind(handlers, &[0xBB], las);
+    let handlers = bind(handlers, &HIGHS, high_store);
+    bind(handlers, &UNSTABLES, unstable)
 }
 
 static TABLE: [Handler; 256] = table();
 
-/// 6502 register file and placeholder `step`.
+/// 6502 register file and `step`.
 pub struct M6502 {
     bus: Option<SharedBus>,
     pages: crate::cpu::PageTable,
@@ -574,6 +808,7 @@ pub struct M6502 {
     irq: bool,
     nmi: bool,
     nmi_pending: bool,
+    halted: bool,
     address_mask: u16,
 }
 
@@ -600,6 +835,7 @@ impl M6502 {
             irq: false,
             nmi: false,
             nmi_pending: false,
+            halted: false,
             address_mask,
         }
     }
@@ -770,13 +1006,21 @@ impl Cpu for M6502 {
         self.sp = 0;
         self.p = 0x24;
         self.nmi_pending = false;
+        self.halted = false;
         self.update_page_table();
         let low = self.read_byte(0xFFFC);
         let high = self.read_byte(0xFFFD);
         self.pc = u16::from(low) | (u16::from(high) << 8);
     }
 
+    fn halted(&self) -> bool {
+        self.halted
+    }
+
     fn step(&mut self) -> u32 {
+        if self.halted {
+            return 2;
+        }
         if let Some(cycles) = take_interrupt(self) {
             return cycles;
         }
@@ -907,7 +1151,7 @@ mod tests {
     fn nop_and_the_placeholder_take_two_cycles() {
         let mut memory = Flat::new(0x400, false);
         memory.data[0] = 0xEA;
-        memory.data[1] = 0x02;
+        memory.data[1] = 0x1A;
         let reads = Rc::clone(&memory.reads);
         let bus = Rc::new(RefCell::new(Bus::new()));
         bus.borrow_mut()
@@ -1067,9 +1311,11 @@ mod tests {
     #[test]
     fn every_official_opcode_is_bound_to_a_handler() {
         use super::{
-            ALU, BITS, BRANCHES, COMPARES, FLAGS, INC_DECS, JUMPS, LOADS, SHIFTS, STACKS, STORES,
-            TABLE, TRANSFERS, alu, bit, branch, brk, compare, flag, inc_dec, jump, load, nop, rti,
-            shift, stack, store, transfer, unofficial,
+            ALU, ANCS, BITS, BRANCHES, COMPARES, DCPS, FLAGS, HIGHS, INC_DECS, ISCS, JUMPS, KILS,
+            LAXS, LOADS, NOPS, RLAS, RRAS, SAXS, SHIFTS, SLOS, SRES, STACKS, STORES, TABLE,
+            TRANSFERS, UNSTABLES, alr, alu, anc, arr, axs, bit, branch, brk, compare, flag,
+            high_store, inc_dec, jump, kil, las, lax, load, nop, rmw_alu, rti, sax, shift, stack,
+            store, transfer, unofficial_nop, unstable,
         };
         use std::ptr::fn_addr_eq;
 
@@ -1089,51 +1335,77 @@ mod tests {
 
         let mut claimed = [false; 256];
         let mut official = Vec::new();
+        {
+            let mut claim = |opcodes: &[u8], handler: super::Handler| {
+                for opcode in opcodes {
+                    assert!(!claimed[usize::from(*opcode)], "duplicate {opcode:#04x}");
+                    claimed[usize::from(*opcode)] = true;
+                    official.push(*opcode);
+                    assert!(
+                        fn_addr_eq(TABLE[usize::from(*opcode)], handler),
+                        "{opcode:#04x}"
+                    );
+                }
+            };
+            claim(&LOADS, load);
+            claim(&STORES, store);
+            claim(&TRANSFERS, transfer);
+            let official_alu: Vec<u8> = ALU
+                .iter()
+                .copied()
+                .filter(|opcode| *opcode != 0xEB)
+                .collect();
+            claim(&official_alu, alu);
+            claim(&COMPARES, compare);
+            claim(&BITS, bit);
+            claim(&INC_DECS, inc_dec);
+            claim(&SHIFTS, shift);
+            claim(&JUMPS, jump);
+            claim(&BRANCHES, branch);
+            claim(&[0x00], brk);
+            claim(&FLAGS, flag);
+            claim(&STACKS, stack);
+            claim(&[0x40], rti);
+            claim(&[0xEA], nop);
+        }
+        official.sort_unstable();
+        assert_eq!(official, OFFICIAL);
+
         let mut claim = |opcodes: &[u8], handler: super::Handler| {
             for opcode in opcodes {
                 assert!(!claimed[usize::from(*opcode)], "duplicate {opcode:#04x}");
                 claimed[usize::from(*opcode)] = true;
-                official.push(*opcode);
                 assert!(
                     fn_addr_eq(TABLE[usize::from(*opcode)], handler),
                     "{opcode:#04x}"
                 );
-                assert!(!fn_addr_eq(
-                    TABLE[usize::from(*opcode)],
-                    unofficial as super::Handler
-                ));
             }
         };
-        claim(&LOADS, load);
-        claim(&STORES, store);
-        claim(&TRANSFERS, transfer);
-        claim(&ALU, alu);
-        claim(&COMPARES, compare);
-        claim(&BITS, bit);
-        claim(&INC_DECS, inc_dec);
-        claim(&SHIFTS, shift);
-        claim(&JUMPS, jump);
-        claim(&BRANCHES, branch);
-        claim(&[0x00], brk);
-        claim(&FLAGS, flag);
-        claim(&STACKS, stack);
-        claim(&[0x40], rti);
-        claim(&[0xEA], nop);
-        official.sort_unstable();
-        assert_eq!(official, OFFICIAL);
+        claim(&[0xEB], alu);
+        claim(&NOPS, unofficial_nop);
+        claim(&KILS, kil);
+        claim(&LAXS, lax);
+        claim(&SAXS, sax);
+        claim(&SLOS, rmw_alu);
+        claim(&RLAS, rmw_alu);
+        claim(&SRES, rmw_alu);
+        claim(&RRAS, rmw_alu);
+        claim(&DCPS, rmw_alu);
+        claim(&ISCS, rmw_alu);
+        claim(&ANCS, anc);
+        claim(&[0x4B], alr);
+        claim(&[0x6B], arr);
+        claim(&[0xCB], axs);
+        claim(&[0xBB], las);
+        claim(&HIGHS, high_store);
+        claim(&UNSTABLES, unstable);
 
         for opcode in 0u16..=255 {
-            if claimed[usize::from(opcode)] {
-                continue;
-            }
-            assert!(
-                fn_addr_eq(TABLE[usize::from(opcode)], unofficial as super::Handler),
-                "{opcode:#04x}"
-            );
+            assert!(claimed[usize::from(opcode)], "{opcode:#04x}");
         }
 
         let mut cpu = ready(0x0200, 0, 0);
-        plant(&mut cpu, 0x0200, &[0xEA, 0x02]);
+        plant(&mut cpu, 0x0200, &[0xEA, 0x1A]);
         assert_eq!(cpu.step(), 2);
         assert_eq!(cpu.pc, 0x0201);
         assert_eq!(cpu.step(), 2);
@@ -1534,7 +1806,7 @@ mod tests {
         let mut seen = Vec::new();
         let mut check = |opcode: u8, crossed: bool| {
             seen.push(opcode);
-            let kind = opcode & 0x1F;
+            let kind = if opcode == 0xEB { 0x09 } else { opcode & 0x1F };
             let (operand, x, y, patches) = match (kind, crossed) {
                 (0x09, _) => (vec![0x22], 0, 0, vec![]),
                 (0x05, _) => (vec![0x40], 0, 0, vec![(0x0040, 0x22)]),
@@ -2199,5 +2471,412 @@ mod tests {
         assert_eq!(cpu.pc, 0x2000);
         assert_eq!(cpu.read_byte(0x01FE), 0x00);
         assert_eq!(cpu.read_byte(0x01FD), 0x20);
+    }
+
+    fn placed(kind: u8, crossed: bool, byte: u8) -> (Vec<u8>, u8, u8, Vec<(u16, u8)>, u16) {
+        match (kind, crossed) {
+            (0x07, _) => (vec![0x40], 0, 0, vec![(0x0040, byte)], 0x0040),
+            (0x17, _) => (vec![0x40], 2, 0, vec![(0x0042, byte)], 0x0042),
+            (0x0F, _) => (vec![0x34, 0x12], 0, 0, vec![(0x1234, byte)], 0x1234),
+            (0x1F, false) => (vec![0x00, 0x21], 1, 0, vec![(0x2101, byte)], 0x2101),
+            (0x1F, true) => (vec![0xFF, 0x20], 1, 0, vec![(0x2100, byte)], 0x2100),
+            (0x1B, false) => (vec![0x00, 0x21], 0, 1, vec![(0x2101, byte)], 0x2101),
+            (0x1B, true) => (vec![0xFF, 0x20], 0, 1, vec![(0x2100, byte)], 0x2100),
+            (0x03, _) => (
+                vec![0x10],
+                1,
+                0,
+                vec![(0x0011, 0x34), (0x0012, 0x12), (0x1234, byte)],
+                0x1234,
+            ),
+            (0x13, false) => (
+                vec![0x20],
+                0,
+                1,
+                vec![(0x0020, 0x00), (0x0021, 0x21), (0x2101, byte)],
+                0x2101,
+            ),
+            _ => (
+                vec![0x20],
+                0,
+                1,
+                vec![(0x0020, 0xFF), (0x0021, 0x20), (0x2100, byte)],
+                0x2100,
+            ),
+        }
+    }
+
+    fn rmw_cycles(kind: u8) -> u32 {
+        match kind {
+            0x07 => 5,
+            0x17 | 0x0F => 6,
+            0x1F | 0x1B => 7,
+            _ => 8,
+        }
+    }
+
+    fn check_rmw(opcodes: &[u8], mem: u8, expect_mem: u8, expect_a: u8, expect_p: u16) {
+        let mut seen = Vec::new();
+        for opcode in opcodes {
+            seen.push(*opcode);
+            for crossed in [false, true] {
+                let kind = opcode & 0x1F;
+                if crossed && !matches!(kind, 0x13 | 0x1B | 0x1F) {
+                    continue;
+                }
+                let (operand, x, y, patches, address) = placed(kind, crossed, mem);
+                let mut bytes = vec![*opcode];
+                bytes.extend(operand);
+                let (mut cpu, cycles) = run(&bytes, x, y, 0x0F, 0x55, 0x40, &patches);
+                assert_eq!(cycles, rmw_cycles(kind), "{opcode:#04x}");
+                assert_eq!(cpu.read_byte(address), expect_mem, "{opcode:#04x}");
+                assert_eq!(value(&cpu, "A"), u16::from(expect_a), "{opcode:#04x}");
+                assert_eq!(value(&cpu, "P"), expect_p, "{opcode:#04x}");
+                assert_eq!(value(&cpu, "X"), u16::from(x), "{opcode:#04x}");
+                assert_eq!(value(&cpu, "Y"), u16::from(y), "{opcode:#04x}");
+                assert_eq!(value(&cpu, "SP"), 0x55, "{opcode:#04x}");
+            }
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, opcodes);
+    }
+
+    #[test]
+    fn nop_variants_read_the_operand_and_leave_flags() {
+        let mut seen = Vec::new();
+        for opcode in super::NOPS {
+            seen.push(opcode);
+            let (operand, x, cycles) = match opcode {
+                0x1A | 0x3A | 0x5A | 0x7A | 0xDA | 0xFA => (vec![], 0, 2),
+                0x80 | 0x82 | 0x89 | 0xC2 | 0xE2 => (vec![0x22], 0, 2),
+                0x04 | 0x44 | 0x64 => (vec![0x40], 0, 3),
+                0x14 | 0x34 | 0x54 | 0x74 | 0xD4 | 0xF4 => (vec![0x40], 2, 4),
+                0x0C => (vec![0x34, 0x12], 0, 4),
+                _ => (vec![0x00, 0x21], 1, 4),
+            };
+            let mut bytes = vec![opcode];
+            bytes.extend(operand);
+            let (cpu, got) = run(&bytes, x, 0x22, 0x33, 0x55, 0x41, &[]);
+            assert_eq!(got, cycles, "{opcode:#04x}");
+            assert_eq!(cpu.pc, 0x1000 + bytes.len() as u16, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "A"), 0x33, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "X"), u16::from(x), "{opcode:#04x}");
+            assert_eq!(value(&cpu, "Y"), 0x22, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "SP"), 0x55, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "P"), 0x61, "{opcode:#04x}");
+            if matches!(opcode, 0x1C | 0x3C | 0x5C | 0x7C | 0xDC | 0xFC) {
+                let (cpu, got) = run(&[opcode, 0xFF, 0x20], 1, 0x22, 0x33, 0x55, 0x41, &[]);
+                assert_eq!(got, 5, "{opcode:#04x}");
+                assert_eq!(cpu.pc, 0x1003, "{opcode:#04x}");
+                assert_eq!(value(&cpu, "P"), 0x61, "{opcode:#04x}");
+            }
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, super::NOPS);
+    }
+
+    #[test]
+    fn kil_stops_the_pc_and_later_steps_fetch_nothing() {
+        let mut memory = Flat::new(0x10, false);
+        memory.data[0] = 0x02;
+        let reads = Rc::clone(&memory.reads);
+        let bus = Rc::new(RefCell::new(Bus::new()));
+        bus.borrow_mut()
+            .attach_memory(0x1000, 0x1010, memory)
+            .unwrap();
+        let mut cpu = M6502::new();
+        cpu.pc = 0x1000;
+        cpu.p = 0x24;
+        cpu.set_bus(bus);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(reads.get(), 1);
+        assert!(cpu.halted());
+        assert_eq!(cpu.pc, 0x1000);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(reads.get(), 1);
+        cpu.set_irq(true);
+        cpu.set_nmi(true);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(reads.get(), 1);
+        assert_eq!(cpu.pc, 0x1000);
+
+        let mut cpu = ready(0x1000, 0, 0);
+        plant(&mut cpu, 0x1000, &[0x02]);
+        plant(&mut cpu, 0xFFFC, &[0x34, 0x12]);
+        assert_eq!(cpu.step(), 2);
+        assert!(cpu.halted());
+        cpu.reset();
+        assert!(!cpu.halted());
+        assert_eq!(cpu.pc, 0x1234);
+
+        let mut seen = Vec::new();
+        for opcode in super::KILS {
+            seen.push(opcode);
+            let mut cpu = ready(0x1000, 0x11, 0x22);
+            cpu.a = 0x33;
+            cpu.p = 0xE4;
+            plant(&mut cpu, 0x1000, &[opcode]);
+            assert_eq!(cpu.step(), 2, "{opcode:#04x}");
+            assert!(cpu.halted(), "{opcode:#04x}");
+            assert_eq!(cpu.pc, 0x1000, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "P"), 0xE4, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "A"), 0x33, "{opcode:#04x}");
+            assert_eq!(cpu.step(), 2, "{opcode:#04x}");
+            assert_eq!(cpu.pc, 0x1000, "{opcode:#04x}");
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, super::KILS);
+    }
+
+    #[test]
+    fn lax_loads_a_and_x() {
+        let check = |opcode, operand: &[u8], x, y, patches: &[(u16, u8)], cycles| {
+            let mut bytes = vec![opcode];
+            bytes.extend_from_slice(operand);
+            let (cpu, got) = run(&bytes, x, y, 0x11, 0x55, 0x41, patches);
+            assert_eq!(got, cycles, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "A"), 0x80, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "X"), 0x80, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "Y"), u16::from(y), "{opcode:#04x}");
+            assert_eq!(value(&cpu, "SP"), 0x55, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "P"), 0xE1, "{opcode:#04x}");
+        };
+        check(0xA7, &[0x40], 0, 0, &[(0x0040, 0x80)], 3);
+        check(0xB7, &[0x40], 0, 2, &[(0x0042, 0x80)], 4);
+        check(0xAF, &[0x34, 0x12], 0, 0, &[(0x1234, 0x80)], 4);
+        check(0xBF, &[0x00, 0x21], 0, 1, &[(0x2101, 0x80)], 4);
+        check(0xBF, &[0xFF, 0x20], 0, 1, &[(0x2100, 0x80)], 5);
+        check(
+            0xA3,
+            &[0x10],
+            1,
+            0,
+            &[(0x0011, 0x34), (0x0012, 0x12), (0x1234, 0x80)],
+            6,
+        );
+        check(
+            0xB3,
+            &[0x20],
+            0,
+            1,
+            &[(0x0020, 0x00), (0x0021, 0x21), (0x2101, 0x80)],
+            5,
+        );
+        check(
+            0xB3,
+            &[0x20],
+            0,
+            1,
+            &[(0x0020, 0xFF), (0x0021, 0x20), (0x2100, 0x80)],
+            6,
+        );
+    }
+
+    #[test]
+    fn sax_stores_a_and_x() {
+        let check = |opcode, operand: &[u8], x, y, patches: &[(u16, u8)], address, cycles| {
+            let mut bytes = vec![opcode];
+            bytes.extend_from_slice(operand);
+            let (mut cpu, got) = run(&bytes, x, y, 0xFF, 0x55, 0x41, patches);
+            assert_eq!(got, cycles, "{opcode:#04x}");
+            assert_eq!(cpu.read_byte(address), x, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "A"), 0xFF, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "X"), u16::from(x), "{opcode:#04x}");
+            assert_eq!(value(&cpu, "P"), 0x61, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "SP"), 0x55, "{opcode:#04x}");
+        };
+        check(0x87, &[0x40], 0x0F, 0, &[], 0x0040, 3);
+        check(0x97, &[0x40], 0x0F, 2, &[], 0x0042, 4);
+        check(0x8F, &[0x34, 0x12], 0x0F, 0, &[], 0x1234, 4);
+        check(
+            0x83,
+            &[0x10],
+            0x01,
+            0,
+            &[(0x0011, 0x34), (0x0012, 0x12)],
+            0x1234,
+            6,
+        );
+    }
+
+    #[test]
+    fn slo_shifts_left_then_ors() {
+        check_rmw(&super::SLOS, 0x81, 0x02, 0x0F, 0x61);
+    }
+
+    #[test]
+    fn rla_rotates_left_then_ands() {
+        check_rmw(&super::RLAS, 0x81, 0x02, 0x02, 0x61);
+    }
+
+    #[test]
+    fn sre_shifts_right_then_eors() {
+        check_rmw(&super::SRES, 0x81, 0x40, 0x4F, 0x61);
+    }
+
+    #[test]
+    fn rra_rotates_right_then_adds() {
+        check_rmw(&super::RRAS, 0x81, 0x40, 0x50, 0x20);
+        let (mut cpu, cycles) = run(&[0x67, 0x40], 0, 0, 0x09, 0x55, 0x08, &[(0x0040, 0x01)]);
+        assert_eq!(cycles, 5);
+        assert_eq!(cpu.read_byte(0x0040), 0x00);
+        assert_eq!(value(&cpu, "A"), 0x10);
+        assert_eq!(value(&cpu, "P"), 0x28);
+    }
+
+    #[test]
+    fn dcp_decrements_then_compares() {
+        check_rmw(&super::DCPS, 0x81, 0x80, 0x0F, 0xE0);
+    }
+
+    #[test]
+    fn isc_increments_then_subtracts() {
+        check_rmw(&super::ISCS, 0x81, 0x82, 0x8C, 0xE0);
+        let (mut cpu, cycles) = run(&[0xE7, 0x40], 0, 0, 0x50, 0x55, 0x09, &[(0x0040, 0x1F)]);
+        assert_eq!(cycles, 5);
+        assert_eq!(cpu.read_byte(0x0040), 0x20);
+        assert_eq!(value(&cpu, "A"), 0x30);
+        assert_eq!(value(&cpu, "P"), 0x29);
+    }
+
+    #[test]
+    fn anc_ands_and_copies_bit_7_to_carry() {
+        for opcode in super::ANCS {
+            let (cpu, cycles) = run(&[opcode, 0xFF], 0, 0, 0x80, 0x55, 0x00, &[]);
+            assert_eq!(cycles, 2, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "A"), 0x80, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "P"), 0xA1, "{opcode:#04x}");
+            let (cpu, _) = run(&[opcode, 0x0F], 0, 0, 0x0F, 0x55, 0x41, &[]);
+            assert_eq!(value(&cpu, "A"), 0x0F, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "P"), 0x60, "{opcode:#04x}");
+            let (cpu, _) = run(&[opcode, 0x01], 0, 0, 0x80, 0x55, 0x41, &[]);
+            assert_eq!(value(&cpu, "A"), 0x00, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "P"), 0x62, "{opcode:#04x}");
+        }
+    }
+
+    #[test]
+    fn alr_shifts_out_the_anded_low_bit() {
+        let (cpu, cycles) = run(&[0x4B, 0xFF], 0, 0, 0x03, 0x55, 0x40, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "A"), 0x01);
+        assert_eq!(value(&cpu, "P"), 0x61);
+        let (cpu, _) = run(&[0x4B, 0x01], 0, 0, 0x01, 0x55, 0x40, &[]);
+        assert_eq!(value(&cpu, "A"), 0x00);
+        assert_eq!(value(&cpu, "P"), 0x63);
+    }
+
+    #[test]
+    fn arr_rors_the_and_and_sets_carry_and_overflow_from_the_high_bits() {
+        let (cpu, cycles) = run(&[0x6B, 0xFF], 0, 0, 0x80, 0x55, 0x01, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "A"), 0xC0);
+        assert_eq!(value(&cpu, "P"), 0xE1);
+        let (cpu, _) = run(&[0x6B, 0xFF], 0, 0, 0x80, 0x55, 0x09, &[]);
+        assert_eq!(value(&cpu, "A"), 0xC0);
+        assert_eq!(value(&cpu, "P"), 0xE9);
+    }
+
+    #[test]
+    fn axs_subtracts_the_immediate_from_a_and_x() {
+        let (cpu, cycles) = run(&[0xCB, 0x01], 0xFF, 0, 0xF0, 0x55, 0x00, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "X"), 0xEF);
+        assert_eq!(value(&cpu, "A"), 0xF0);
+        assert_eq!(value(&cpu, "P"), 0xA1);
+        let (cpu, _) = run(&[0xCB, 0x10], 0x0F, 0, 0x0F, 0x55, 0x00, &[]);
+        assert_eq!(value(&cpu, "X"), 0xFF);
+        assert_eq!(value(&cpu, "A"), 0x0F);
+        assert_eq!(value(&cpu, "P"), 0xA0);
+        let (cpu, _) = run(&[0xCB, 0x0F], 0x0F, 0, 0xFF, 0x55, 0x00, &[]);
+        assert_eq!(value(&cpu, "X"), 0x00);
+        assert_eq!(value(&cpu, "A"), 0xFF);
+        assert_eq!(value(&cpu, "P"), 0x23);
+    }
+
+    #[test]
+    fn las_loads_a_x_and_sp_with_the_and() {
+        let (cpu, cycles) = run(
+            &[0xBB, 0x00, 0x21],
+            0,
+            1,
+            0x11,
+            0x3C,
+            0x41,
+            &[(0x2101, 0xF0)],
+        );
+        assert_eq!(cycles, 4);
+        assert_eq!(value(&cpu, "A"), 0x30);
+        assert_eq!(value(&cpu, "X"), 0x30);
+        assert_eq!(value(&cpu, "SP"), 0x30);
+        assert_eq!(value(&cpu, "P"), 0x61);
+        let (cpu, cycles) = run(
+            &[0xBB, 0xFF, 0x20],
+            0,
+            1,
+            0x11,
+            0xFF,
+            0x41,
+            &[(0x2100, 0x80)],
+        );
+        assert_eq!(cycles, 5);
+        assert_eq!(value(&cpu, "A"), 0x80);
+        assert_eq!(value(&cpu, "X"), 0x80);
+        assert_eq!(value(&cpu, "SP"), 0x80);
+        assert_eq!(value(&cpu, "P"), 0xE1);
+    }
+
+    #[test]
+    fn high_byte_stores_and_the_written_byte_with_high_plus_one() {
+        let (mut cpu, cycles) = run(&[0x9F, 0x34, 0x12], 0xFF, 0, 0xFF, 0x55, 0x41, &[]);
+        assert_eq!(cycles, 5);
+        assert_eq!(cpu.read_byte(0x1234), 0x13);
+        assert_eq!(value(&cpu, "P"), 0x61);
+        assert_eq!(value(&cpu, "SP"), 0x55);
+        let (mut cpu, cycles) = run(
+            &[0x93, 0x20],
+            0xFF,
+            0,
+            0xFF,
+            0x55,
+            0x41,
+            &[(0x0020, 0x34), (0x0021, 0x12)],
+        );
+        assert_eq!(cycles, 6);
+        assert_eq!(cpu.read_byte(0x1234), 0x13);
+        let (mut cpu, cycles) = run(&[0x9F, 0xFF, 0x20], 0xFF, 1, 0xFF, 0x55, 0x41, &[]);
+        assert_eq!(cycles, 5);
+        assert_eq!(cpu.read_byte(0x2100), 0x22);
+        let (mut cpu, cycles) = run(&[0x9F, 0xFF, 0xFE], 0xFF, 1, 0xFF, 0x55, 0x41, &[]);
+        assert_eq!(cycles, 5);
+        assert_eq!(cpu.read_byte(0xFF00), 0x00);
+        let (mut cpu, cycles) = run(&[0x9E, 0x34, 0x12], 0xF0, 0, 0x11, 0x55, 0x41, &[]);
+        assert_eq!(cycles, 5);
+        assert_eq!(cpu.read_byte(0x1234), 0x10);
+        assert_eq!(value(&cpu, "A"), 0x11);
+        let (mut cpu, cycles) = run(&[0x9C, 0x34, 0x12], 1, 0xF0, 0x11, 0x55, 0x41, &[]);
+        assert_eq!(cycles, 5);
+        assert_eq!(cpu.read_byte(0x1235), 0x10);
+        let (mut cpu, cycles) = run(&[0x9B, 0x34, 0x12], 0x0F, 0, 0xFF, 0x55, 0x41, &[]);
+        assert_eq!(cycles, 5);
+        assert_eq!(value(&cpu, "SP"), 0x0F);
+        assert_eq!(cpu.read_byte(0x1234), 0x03);
+        assert_eq!(value(&cpu, "A"), 0xFF);
+        assert_eq!(value(&cpu, "X"), 0x0F);
+        assert_eq!(value(&cpu, "P"), 0x61);
+    }
+
+    #[test]
+    fn ane_and_lxa_and_with_the_constant() {
+        let (cpu, cycles) = run(&[0x8B, 0xFF], 0x0F, 0, 0xFF, 0x55, 0x00, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "A"), 0x0E);
+        assert_eq!(value(&cpu, "X"), 0x0F);
+        assert_eq!(value(&cpu, "P"), 0x20);
+        let (cpu, cycles) = run(&[0xAB, 0xFF], 0x11, 0, 0xFF, 0x55, 0x00, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "A"), 0xEE);
+        assert_eq!(value(&cpu, "X"), 0xEE);
+        assert_eq!(value(&cpu, "P"), 0xA0);
     }
 }
