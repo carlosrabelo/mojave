@@ -6,7 +6,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::{Bus, Cpu, Device, Overlap, ScreenRegistry, SharedBus, SharedFramebuffer, Video};
+use crate::{
+    Bus, Cpu, Device, Keyboard, Overlap, ScreenRegistry, SharedBus, SharedFramebuffer, Video,
+};
 
 /// Composite machine. `guest_cpu_clock_hz` defaults to `0`.
 pub struct Machine<C: Cpu> {
@@ -16,6 +18,7 @@ pub struct Machine<C: Cpu> {
     guest_cpu_clock_hz: u32,
     screen: Option<SharedFramebuffer>,
     video: Option<Rc<RefCell<dyn Video>>>,
+    keyboard: Option<Rc<RefCell<dyn Keyboard>>>,
 }
 
 /// Bus mapping that forwards to the device the machine owns.
@@ -55,6 +58,7 @@ impl<C: Cpu> Machine<C> {
             guest_cpu_clock_hz: 0,
             screen: None,
             video: None,
+            keyboard: None,
         }
     }
 
@@ -112,6 +116,32 @@ impl<C: Cpu> Machine<C> {
         };
         let bus = Rc::clone(&self.bus);
         video.borrow_mut().refresh(&bus, &mut screen.borrow_mut());
+    }
+
+    /// Remember `keyboard` as the device that receives host keys.
+    pub fn set_keyboard(&mut self, keyboard: impl Keyboard + 'static) {
+        self.keyboard = Some(Rc::new(RefCell::new(keyboard)));
+    }
+
+    /// Forward a key-down. A machine with no keyboard ignores it.
+    pub fn key_down(&mut self, key: u16) {
+        if let Some(keyboard) = &self.keyboard {
+            keyboard.borrow_mut().key_down(key);
+        }
+    }
+
+    /// Forward a key-up. A machine with no keyboard ignores it.
+    pub fn key_up(&mut self, key: u16) {
+        if let Some(keyboard) = &self.keyboard {
+            keyboard.borrow_mut().key_up(key);
+        }
+    }
+
+    /// Forward a typed character. A machine with no keyboard ignores it.
+    pub fn typed_char(&mut self, ch: char) {
+        if let Some(keyboard) = &self.keyboard {
+            keyboard.borrow_mut().typed_char(ch);
+        }
     }
 
     /// Stored guest clock in hertz. `0` means the host must not pace.
