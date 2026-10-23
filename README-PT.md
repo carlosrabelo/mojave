@@ -44,13 +44,17 @@ specs/                           # Behavior specs
 ## Desenvolvimento
 
 ```bash
-make build           # Compile the workspace
-make test            # Run cargo test
-make check           # Type-check
-make fmt             # Format sources
-make lint            # Run clippy
-make quality         # Format check, clippy, and tests
-make clean           # Remove target/
+make build               # Compile the workspace
+make test                # Run the full suite
+make test-fast           # Run library unit tests
+make test-changed        # Run tests touched by the diff
+make test-all            # Run the full suite, including guest fixtures
+make coverage            # Write an HTML line-coverage report
+make check               # Type-check
+make fmt                 # Format sources
+make lint                # Run clippy
+make quality             # Format check, clippy, and the full suite
+make clean               # Remove target/
 ```
 
 ## Licença

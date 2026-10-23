@@ -19,6 +19,7 @@ credentials.json
 
 # Directories
 target/
+/coverage/
 
 # Files
 # Cargo.lock stays tracked.

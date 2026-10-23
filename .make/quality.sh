@@ -7,4 +7,4 @@ cd "$REPO_ROOT/mojave"
 
 cargo fmt --all -- --check
 "$SCRIPT_DIR/lint.sh"
-"$SCRIPT_DIR/test.sh"
+"$SCRIPT_DIR/test-all.sh"

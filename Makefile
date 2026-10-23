@@ -2,7 +2,7 @@ MAKEFLAGS += --no-print-directory
 
 .DEFAULT_GOAL := help
 
-.PHONY: build check clean fmt help lint quality test
+.PHONY: build check clean coverage fmt help lint quality test test-all test-changed test-fast
 
 help: ## Show available targets
 	@echo "mojave - Available targets"
@@ -14,8 +14,17 @@ help: ## Show available targets
 build: ## Compile the workspace
 	@./.make/build.sh
 
-test: ## Run tests
+test: ## Run the full suite
 	@./.make/test.sh
+
+test-fast: ## Run library unit tests
+	@./.make/test-fast.sh
+
+test-changed: ## Run tests touched by the diff
+	@./.make/test-changed.sh
+
+test-all: ## Run the full suite, including guest fixtures
+	@./.make/test-all.sh
 
 check: ## Type-check without producing binaries
 	@./.make/check.sh
@@ -26,8 +35,11 @@ fmt: ## Format sources
 lint: ## Run clippy
 	@./.make/lint.sh
 
-quality: ## Format check, clippy, and tests
+quality: ## Format check, clippy, and the full suite
 	@./.make/quality.sh
+
+coverage: ## Write an HTML line-coverage report
+	@./.make/coverage.sh
 
 clean: ## Remove target/
 	@./.make/clean.sh
