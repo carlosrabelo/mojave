@@ -2,17 +2,39 @@ MAKEFLAGS += --no-print-directory
 
 .DEFAULT_GOAL := help
 
-.PHONY: build check clean coverage fmt help lint quality test test-all test-changed test-fast
+.PHONY: build check clean coverage fmt help install install-system lint quality run test test-all test-changed test-fast uninstall uninstall-system
+
+ifeq (run,$(firstword $(MAKECMDGOALS)))
+  RUN_ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
+  ifneq ($(RUN_ARGS),)
+    $(eval $(RUN_ARGS):;@:)
+  endif
+endif
 
 help: ## Show available targets
 	@echo "mojave - Available targets"
 	@echo ""
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) \
 		| sort \
-		| awk 'BEGIN {FS = ":.*## "} {printf "  %-15s %s\n", $$1, $$2}'
+		| awk 'BEGIN {FS = ":.*## "} {printf "  %-18s %s\n", $$1, $$2}'
 
 build: ## Compile the workspace
 	@./.make/build.sh
+
+run: ## Run the headless binary
+	@./.make/run.sh $(RUN_ARGS)
+
+install: ## Install the release binary to ~/.local/bin
+	@./.make/install.sh
+
+install-system: ## Install the release binary to /usr/local/bin
+	@SYSTEM=1 ./.make/install.sh
+
+uninstall: ## Remove the binary from ~/.local/bin
+	@./.make/uninstall.sh
+
+uninstall-system: ## Remove the binary from /usr/local/bin
+	@SYSTEM=1 ./.make/uninstall.sh
 
 test: ## Run the full suite
 	@./.make/test.sh

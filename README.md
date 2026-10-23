@@ -27,10 +27,10 @@ make build
 
 ## Usage
 
-This repository has no host program yet. The `mojave` binary comes later. The core is the `mojave-core` library.
+Run the headless `mojave` binary with `make run`. Arguments after `--` are program arguments.
 
 ```bash
-make test
+make run -- --help
 ```
 
 ## Project Layout
@@ -54,6 +54,11 @@ make check               # Type-check
 make fmt                 # Format sources
 make lint                # Run clippy
 make quality             # Format check, clippy, the full suite, and the isolation guard
+make run -- --help       # Run the headless binary
+make install             # Copy the release binary to ~/.local/bin
+make install-system      # Copy the release binary to /usr/local/bin
+make uninstall           # Remove the binary from ~/.local/bin
+make uninstall-system    # Remove the binary from /usr/local/bin
 make clean               # Remove target/
 ```
 
