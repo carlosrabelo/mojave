@@ -2,6 +2,8 @@
 //!
 //! This crate reads host files. The guest core does not.
 
+mod config;
 mod load;
 
-pub use load::{LoadBin, LoadError, apply_load_bins, parse_load_bin};
+pub use config::Roms;
+pub use load::{LoadBin, LoadError, apply_load_bins, apply_load_bins_with, parse_load_bin};

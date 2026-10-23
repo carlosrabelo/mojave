@@ -1,10 +1,13 @@
 //! `--load-bin PATH` and `--load-bin PATH@ADDR`.
 //!
-//! `ADDR` is a hex guest address. Bytes past the targeted device are dropped.
+//! `ADDR` is a hex guest address. A path that matches a `[roms]` alias expands
+//! before the file is opened. Bytes past the targeted device are dropped.
 
 use std::path::PathBuf;
 
 use mojave_core::Bus;
+
+use crate::Roms;
 
 /// One `--load-bin` argument. `address` is absent when the argument has no `@`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,17 +66,22 @@ pub fn parse_load_bin(arg: &str) -> Result<LoadBin, LoadError> {
 }
 
 /// Read each argument and install it. A bad address or a missing file installs nothing.
+///
+/// Paths expand through the `[roms]` aliases of the process config.
 pub fn apply_load_bins(bus: &mut Bus, args: &[&str]) -> Result<(), LoadError> {
+    apply_load_bins_with(bus, args, &Roms::from_process()?)
+}
+
+/// Read each argument and install it, expanding paths through `roms`.
+pub fn apply_load_bins_with(bus: &mut Bus, args: &[&str], roms: &Roms) -> Result<(), LoadError> {
     let mut images = Vec::with_capacity(args.len());
     for arg in args {
         let load = parse_load_bin(arg)?;
         let Some(address) = load.address else {
             return Err(LoadError::MissingAddress);
         };
-        let bytes = std::fs::read(&load.path).map_err(|source| LoadError::File {
-            path: load.path.clone(),
-            source,
-        })?;
+        let path = roms.expand(&load.path);
+        let bytes = std::fs::read(&path).map_err(|source| LoadError::File { path, source })?;
         images.push((address, bytes));
     }
     for (address, bytes) in &images {
@@ -100,7 +108,8 @@ mod tests {
 
     use mojave_core::{Bus, Memory};
 
-    use super::{LoadError, apply_load_bins, parse_load_bin};
+    use super::{LoadError, apply_load_bins, apply_load_bins_with, parse_load_bin};
+    use crate::Roms;
 
     #[test]
     fn parse_splits_a_hex_address_on_the_last_at() {
@@ -182,5 +191,21 @@ mod tests {
             Err(LoadError::File { .. })
         ));
         assert_eq!(bus.read(0x2000), 0);
+    }
+
+    #[test]
+    fn a_roms_alias_expands_before_the_file_is_opened() {
+        let image = TempFile::new("alias", &[0x5A]);
+        let literal = TempFile::new("literal", &[0x17]);
+        let roms = Roms::parse(&format!("[roms]\ncart={}\n", image.0.display()));
+        let literal_arg = literal.arg("2001");
+        let mut bus = rom();
+        apply_load_bins_with(&mut bus, &["cart@2000", &literal_arg], &roms).unwrap();
+        assert_eq!(bus.read(0x2000), 0x5A);
+        assert_eq!(bus.read(0x2001), 0x17);
+        assert_eq!(
+            roms.expand(std::path::Path::new("unknown")),
+            PathBuf::from("unknown")
+        );
     }
 }
