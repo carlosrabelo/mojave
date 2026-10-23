@@ -1,16 +1,17 @@
-//! Composite memory bus.
+//! Composite bus.
 //!
-//! Mappings are half-open. An overlapping attach fails and leaves the bus unchanged.
+//! Memory and port mappings are independent. An overlapping attach in one
+//! space fails and leaves that space unchanged.
 
-use crate::Device;
+use crate::{Device, PortDevice};
 
-/// A memory range overlaps a range already on the bus.
+/// A range overlaps a mapping already attached in the same address space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Overlap;
 
 impl std::fmt::Display for Overlap {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("memory range overlaps an existing mapping")
+        f.write_str("range overlaps an existing mapping")
     }
 }
 
@@ -22,15 +23,26 @@ struct Mapping {
     device: Box<dyn Device>,
 }
 
-/// Memory address space. Port I/O is a separate space.
+struct PortMapping {
+    start: u32,
+    end: u32,
+    decode_low_byte: bool,
+    device: Box<dyn PortDevice>,
+}
+
+/// Memory and port address spaces.
 pub struct Bus {
     memory: Vec<Mapping>,
+    ports: Vec<PortMapping>,
 }
 
 impl Bus {
-    /// Empty bus. Every read floats at `0xFF`.
+    /// Empty bus. Every memory or port read floats at `0xFF`.
     pub fn new() -> Self {
-        Self { memory: Vec::new() }
+        Self {
+            memory: Vec::new(),
+            ports: Vec::new(),
+        }
     }
 
     /// Map `device` over `[start, end_exclusive)`.
@@ -75,6 +87,52 @@ impl Bus {
         }
     }
 
+    /// Map `device` over the port range `[start, end_exclusive)`.
+    ///
+    /// `decode_low_byte` is false unless the caller sets it. Lookup tries an
+    /// exact range match in attach order, then low-byte mappings. An exact
+    /// match passes `port - start`. A low-byte match passes
+    /// `(port & 0xFF) - start`.
+    pub fn attach_port(
+        &mut self,
+        start: u16,
+        end_exclusive: u16,
+        decode_low_byte: bool,
+        device: impl PortDevice + 'static,
+    ) -> Result<(), Overlap> {
+        let start = u32::from(start);
+        let end = exclusive_end(end_exclusive);
+        if self
+            .ports
+            .iter()
+            .any(|mapping| overlaps(start, end, mapping.start, mapping.end))
+        {
+            return Err(Overlap);
+        }
+        self.ports.push(PortMapping {
+            start,
+            end,
+            decode_low_byte,
+            device: Box::new(device),
+        });
+        Ok(())
+    }
+
+    /// Read one port. Unmapped ports return `0xFF`.
+    pub fn read_port(&mut self, port: u16) -> u8 {
+        match self.locate_port(port) {
+            Some((index, offset)) => self.ports[index].device.read_port(offset),
+            None => 0xFF,
+        }
+    }
+
+    /// Write one port. Unmapped ports change nothing.
+    pub fn write_port(&mut self, port: u16, value: u8) {
+        if let Some((index, offset)) = self.locate_port(port) {
+            self.ports[index].device.write_port(offset, value);
+        }
+    }
+
     fn locate(&self, address: u16) -> Option<(usize, u16)> {
         let address = u32::from(address);
         self.memory.iter().enumerate().find_map(|(index, mapping)| {
@@ -85,6 +143,31 @@ impl Bus {
             }
         })
     }
+
+    fn locate_port(&self, port: u16) -> Option<(usize, u16)> {
+        let address = u32::from(port);
+        if let Some((index, offset)) = exact_offset(&self.ports, address) {
+            return Some((index, offset));
+        }
+        let low = u32::from(port & 0xFF);
+        self.ports.iter().enumerate().find_map(|(index, mapping)| {
+            if mapping.decode_low_byte && low >= mapping.start && low < mapping.end {
+                Some((index, (low - mapping.start) as u16))
+            } else {
+                None
+            }
+        })
+    }
+}
+
+fn exact_offset(mappings: &[PortMapping], address: u32) -> Option<(usize, u16)> {
+    mappings.iter().enumerate().find_map(|(index, mapping)| {
+        if address >= mapping.start && address < mapping.end {
+            Some((index, (address - mapping.start) as u16))
+        } else {
+            None
+        }
+    })
 }
 
 impl Default for Bus {
@@ -109,7 +192,31 @@ fn overlaps(start: u32, end: u32, other_start: u32, other_end: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::Bus;
-    use crate::Memory;
+    use crate::{Memory, PortDevice};
+
+    struct PortBytes {
+        data: Vec<u8>,
+    }
+
+    impl PortBytes {
+        fn new(size: usize) -> Self {
+            Self {
+                data: vec![0; size],
+            }
+        }
+    }
+
+    impl PortDevice for PortBytes {
+        fn read_port(&mut self, address: u16) -> u8 {
+            self.data.get(usize::from(address)).copied().unwrap_or(0)
+        }
+
+        fn write_port(&mut self, address: u16, value: u8) {
+            if let Some(slot) = self.data.get_mut(usize::from(address)) {
+                *slot = value;
+            }
+        }
+    }
 
     #[test]
     fn unmapped_read_floats_and_unmapped_write_changes_nothing() {
@@ -199,5 +306,110 @@ mod tests {
         assert_eq!(bus.read(0x7FFF), 0x31);
         assert_eq!(bus.read(0x8000), 0x32);
         assert_eq!(bus.read(0xFFFF), 0x33);
+    }
+
+    #[test]
+    fn a_memory_write_does_not_appear_on_the_same_port() {
+        let mut bus = Bus::new();
+        bus.attach_memory(0x0000, 0x0010, Memory::new(0x10, false))
+            .unwrap();
+        bus.attach_port(0x0000, 0x0010, false, PortBytes::new(0x10))
+            .unwrap();
+        bus.write(0x05, 0x11);
+        bus.write_port(0x05, 0x22);
+        assert_eq!(bus.read(0x05), 0x11);
+        assert_eq!(bus.read_port(0x05), 0x22);
+    }
+
+    #[test]
+    fn an_exact_port_match_passes_port_minus_start() {
+        let mut bus = Bus::new();
+        bus.attach_port(0x0100, 0x0200, false, PortBytes::new(0x100))
+            .unwrap();
+        bus.write_port(0x0150, 0x77);
+        assert_eq!(bus.read_port(0x0150), 0x77);
+        assert_eq!(bus.read_port(0x0100), 0);
+        assert_eq!(bus.read_port(0x0050), 0xFF);
+    }
+
+    #[test]
+    fn a_port_overlap_fails_and_keeps_the_port_mappings() {
+        let mut bus = Bus::new();
+        bus.attach_memory(0x0000, 0x0010, Memory::new(0x10, false))
+            .unwrap();
+        bus.write(0x0000, 0x11);
+        bus.attach_port(0x0000, 0x0010, false, PortBytes::new(0x10))
+            .unwrap();
+        bus.write_port(0x0000, 0x21);
+        let rejected = bus.attach_port(0x0008, 0x0020, false, PortBytes::new(0x18));
+        assert!(rejected.is_err());
+        assert_eq!(bus.read(0x0000), 0x11);
+        assert_eq!(bus.read_port(0x0000), 0x21);
+        assert_eq!(bus.read_port(0x0010), 0xFF);
+    }
+
+    #[test]
+    fn adjacent_port_ranges_are_both_legal() {
+        let mut bus = Bus::new();
+        bus.attach_port(0x0000, 0x0010, false, PortBytes::new(0x10))
+            .unwrap();
+        bus.attach_port(0x0010, 0x0020, false, PortBytes::new(0x10))
+            .unwrap();
+        bus.write_port(0x000F, 0x11);
+        bus.write_port(0x0010, 0x22);
+        assert_eq!(bus.read_port(0x000F), 0x11);
+        assert_eq!(bus.read_port(0x0010), 0x22);
+        assert_eq!(bus.read_port(0x0020), 0xFF);
+    }
+
+    #[test]
+    fn a_zero_port_end_runs_through_ffff() {
+        let mut bus = Bus::new();
+        bus.attach_port(0xFFF0, 0x0000, false, PortBytes::new(16))
+            .unwrap();
+        bus.write_port(0xFFFF, 0x44);
+        assert_eq!(bus.read_port(0xFFFF), 0x44);
+        assert_eq!(bus.read_port(0xFFEF), 0xFF);
+    }
+
+    #[test]
+    fn low_byte_decode_is_off_unless_the_caller_sets_it() {
+        let mut bus = Bus::new();
+        bus.attach_port(0x00F0, 0x00F5, false, PortBytes::new(5))
+            .unwrap();
+        bus.write_port(0x00F3, 0xA3);
+        bus.write_port(0xC1F4, 0xA4);
+        assert_eq!(bus.read_port(0x00F3), 0xA3);
+        assert_eq!(bus.read_port(0xC1F4), 0xFF);
+        assert_eq!(bus.read_port(0x00F4), 0);
+    }
+
+    #[test]
+    fn a_low_byte_mapping_matches_the_low_byte_after_exact_misses() {
+        let mut bus = Bus::new();
+        bus.attach_port(0x00F0, 0x00F5, true, PortBytes::new(5))
+            .unwrap();
+        bus.write_port(0xC1F4, 0xA4);
+        bus.write_port(0x00F3, 0xA3);
+        bus.write_port(0x08FF, 0x99);
+        assert_eq!(bus.read_port(0xC1F4), 0xA4);
+        assert_eq!(bus.read_port(0x00F4), 0xA4);
+        assert_eq!(bus.read_port(0x00F3), 0xA3);
+        assert_eq!(bus.read_port(0xC1F3), 0xA3);
+        assert_eq!(bus.read_port(0x00F0), 0);
+        assert_eq!(bus.read_port(0x08FF), 0xFF);
+    }
+
+    #[test]
+    fn an_exact_port_match_wins_over_an_earlier_low_byte_mapping() {
+        let mut bus = Bus::new();
+        bus.attach_port(0x00F0, 0x00F5, true, PortBytes::new(5))
+            .unwrap();
+        bus.attach_port(0xC1F4, 0xC1F5, false, PortBytes::new(1))
+            .unwrap();
+        bus.write_port(0x00F4, 0x11);
+        bus.write_port(0xC1F4, 0x22);
+        assert_eq!(bus.read_port(0x00F4), 0x11);
+        assert_eq!(bus.read_port(0xC1F4), 0x22);
     }
 }

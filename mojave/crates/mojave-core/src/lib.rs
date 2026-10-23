@@ -5,10 +5,12 @@
 pub mod bus;
 pub mod device;
 pub mod memory;
+pub mod port;
 
 pub use bus::{Bus, Overlap};
 pub use device::Device;
 pub use memory::Memory;
+pub use port::PortDevice;
 
 #[cfg(test)]
 mod tests {
