@@ -6,3 +6,11 @@ publish = false
 description = "Deterministic guest core for the Mojave emulator."
 
 [dependencies]
+
+[features]
+test-support = []
+
+[[test]]
+name = "guests"
+path = "tests/guests/main.rs"
+required-features = ["test-support"]

@@ -9,6 +9,9 @@ pub mod machine;
 pub mod memory;
 pub mod port;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+
 pub use bus::{Bus, Overlap};
 pub use cpu::{Cpu, Register, SharedBus};
 pub use device::Device;
