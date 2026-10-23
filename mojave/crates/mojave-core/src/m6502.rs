@@ -1,5 +1,5 @@
 //! MOS 6502. Addressing, dispatch, loads, stores, transfers, ALU, compare, `BIT`,
-//! increment, decrement, shifts, jumps, and branches are real.
+//! increment, decrement, shifts, jumps, branches, flags, and interrupts are real.
 //!
 //! Other handlers keep the placeholder effect until their task. Unofficial opcodes
 //! stay on that placeholder. IRQ and NMI are stored and ignored until their task.
@@ -36,8 +36,10 @@ type Handler = fn(&mut M6502) -> u32;
 
 const FLAG_N: u8 = 0x80;
 const FLAG_V: u8 = 0x40;
-const FLAG_Z: u8 = 0x02;
+const FLAG_B: u8 = 0x10;
 const FLAG_D: u8 = 0x08;
+const FLAG_I: u8 = 0x04;
+const FLAG_Z: u8 = 0x02;
 const FLAG_C: u8 = 0x01;
 
 fn nop(_cpu: &mut M6502) -> u32 {
@@ -433,11 +435,39 @@ fn branch(cpu: &mut M6502) -> u32 {
     if crossed { 4 } else { 3 }
 }
 
-fn brk(_cpu: &mut M6502) -> u32 {
-    2
+fn service(cpu: &mut M6502, vector: u16, break_bit: bool) {
+    push(cpu, (cpu.pc >> 8) as u8);
+    push(cpu, cpu.pc as u8);
+    let mut status = cpu.p | 0x20;
+    if break_bit {
+        status |= FLAG_B;
+    } else {
+        status &= !FLAG_B;
+    }
+    push(cpu, status);
+    cpu.p = (cpu.p | FLAG_I | 0x20) & !FLAG_B;
+    let low = cpu.read_byte(vector);
+    let high = cpu.read_byte(vector.wrapping_add(1));
+    cpu.pc = u16::from(low) | (u16::from(high) << 8);
 }
 
-fn flag(_cpu: &mut M6502) -> u32 {
+fn brk(cpu: &mut M6502) -> u32 {
+    let _padding = cpu.fetch();
+    service(cpu, 0xFFFE, true);
+    7
+}
+
+fn flag(cpu: &mut M6502) -> u32 {
+    match cpu.opcode {
+        0x18 => cpu.p &= !FLAG_C,
+        0x38 => cpu.p |= FLAG_C,
+        0x58 => cpu.p &= !FLAG_I,
+        0x78 => cpu.p |= FLAG_I,
+        0xB8 => cpu.p &= !FLAG_V,
+        0xD8 => cpu.p &= !FLAG_D,
+        0xF8 => cpu.p |= FLAG_D,
+        _ => {}
+    }
     2
 }
 
@@ -445,8 +475,26 @@ fn stack(_cpu: &mut M6502) -> u32 {
     2
 }
 
-fn rti(_cpu: &mut M6502) -> u32 {
-    2
+fn rti(cpu: &mut M6502) -> u32 {
+    let pulled = pull(cpu);
+    cpu.p = (pulled | 0x20) & !FLAG_B;
+    let low = u16::from(pull(cpu));
+    let high = u16::from(pull(cpu));
+    cpu.pc = low | (high << 8);
+    6
+}
+
+fn take_interrupt(cpu: &mut M6502) -> Option<u32> {
+    if cpu.nmi_pending {
+        cpu.nmi_pending = false;
+        service(cpu, 0xFFFA, false);
+        return Some(7);
+    }
+    if cpu.irq && (cpu.p & FLAG_I) == 0 {
+        service(cpu, 0xFFFE, false);
+        return Some(7);
+    }
+    None
 }
 
 fn unofficial(_cpu: &mut M6502) -> u32 {
@@ -525,6 +573,7 @@ pub struct M6502 {
     opcode: u8,
     irq: bool,
     nmi: bool,
+    nmi_pending: bool,
     address_mask: u16,
 }
 
@@ -550,6 +599,7 @@ impl M6502 {
             opcode: 0,
             irq: false,
             nmi: false,
+            nmi_pending: false,
             address_mask,
         }
     }
@@ -559,8 +609,11 @@ impl M6502 {
         self.irq = active;
     }
 
-    /// Level of the external NMI line. Spec `005` is what acts on the edge.
+    /// Level of the external NMI line. A rising edge stays pending until the next instruction boundary.
     pub fn set_nmi(&mut self, active: bool) {
+        if active && !self.nmi {
+            self.nmi_pending = true;
+        }
         self.nmi = active;
     }
 
@@ -716,6 +769,7 @@ impl Cpu for M6502 {
         self.y = 0;
         self.sp = 0;
         self.p = 0x24;
+        self.nmi_pending = false;
         self.update_page_table();
         let low = self.read_byte(0xFFFC);
         let high = self.read_byte(0xFFFD);
@@ -723,7 +777,9 @@ impl Cpu for M6502 {
     }
 
     fn step(&mut self) -> u32 {
-        let _lines = (self.irq, self.nmi);
+        if let Some(cycles) = take_interrupt(self) {
+            return cycles;
+        }
         let opcode = self.read_byte(self.pc);
         self.pc = self.pc.wrapping_add(1);
         self.opcode = opcode;
@@ -851,7 +907,7 @@ mod tests {
     fn nop_and_the_placeholder_take_two_cycles() {
         let mut memory = Flat::new(0x400, false);
         memory.data[0] = 0xEA;
-        memory.data[1] = 0x00;
+        memory.data[1] = 0x02;
         let reads = Rc::clone(&memory.reads);
         let bus = Rc::new(RefCell::new(Bus::new()));
         bus.borrow_mut()
@@ -859,8 +915,6 @@ mod tests {
             .unwrap();
         let mut cpu = M6502::new();
         cpu.pc = 0x1000;
-        cpu.set_irq(true);
-        cpu.set_nmi(true);
         cpu.set_bus(Rc::clone(&bus));
 
         assert_eq!(cpu.step(), 2);
@@ -1987,5 +2041,163 @@ mod tests {
         }
         seen.sort_unstable();
         assert_eq!(seen, super::BRANCHES);
+    }
+
+    #[test]
+    fn flag_ops_change_only_the_named_bit() {
+        let cases = [
+            (0x18, 0xE5, 0xE4),
+            (0x38, 0xE4, 0xE5),
+            (0x58, 0xE4, 0xE0),
+            (0x78, 0xE0, 0xE4),
+            (0xB8, 0xE4, 0xA4),
+            (0xD8, 0xEC, 0xE4),
+            (0xF8, 0xE4, 0xEC),
+        ];
+        let mut seen = Vec::new();
+        for (opcode, flags, expect_p) in cases {
+            seen.push(opcode);
+            let (cpu, cycles) = run(&[opcode], 0x11, 0x22, 0x33, 0x55, flags, &[]);
+            assert_eq!(cycles, 2, "{opcode:#04x}");
+            assert_eq!(cpu.pc, 0x1001, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "P"), expect_p, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "A"), 0x33, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "X"), 0x11, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "Y"), 0x22, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "SP"), 0x55, "{opcode:#04x}");
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, super::FLAGS);
+    }
+
+    #[test]
+    fn brk_pushes_pc_and_p_with_the_break_bit_then_sets_i() {
+        let mut cpu = ready(0x1000, 0x11, 0x22);
+        cpu.a = 0x33;
+        cpu.sp = 0xFF;
+        cpu.p = 0xE0;
+        plant(&mut cpu, 0x1000, &[0x00, 0xEA]);
+        plant(&mut cpu, 0xFFFE, &[0x34, 0x12]);
+        assert_eq!(cpu.step(), 7);
+        assert_eq!(cpu.pc, 0x1234);
+        assert_eq!(value(&cpu, "SP"), 0xFC);
+        assert_eq!(value(&cpu, "P"), 0xE4);
+        assert_eq!(cpu.read_byte(0x01FF), 0x10);
+        assert_eq!(cpu.read_byte(0x01FE), 0x02);
+        assert_eq!(cpu.read_byte(0x01FD), 0xF0);
+        assert_eq!(value(&cpu, "A"), 0x33);
+        assert_eq!(value(&cpu, "X"), 0x11);
+        assert_eq!(value(&cpu, "Y"), 0x22);
+    }
+
+    #[test]
+    fn irq_and_nmi_run_before_the_next_instruction() {
+        let mut cpu = ready(0x1000, 0x11, 0x22);
+        cpu.a = 0x33;
+        cpu.sp = 0xFF;
+        cpu.p = 0xE4;
+        plant(&mut cpu, 0x1000, &[0xEA]);
+        plant(&mut cpu, 0xFFFE, &[0x00, 0x20]);
+        cpu.set_irq(true);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(cpu.pc, 0x1001);
+        assert_eq!(value(&cpu, "SP"), 0xFF);
+
+        cpu.pc = 0x1000;
+        cpu.p = 0xE0;
+        cpu.set_irq(true);
+        assert_eq!(cpu.step(), 7);
+        assert_eq!(cpu.pc, 0x2000);
+        assert_eq!(value(&cpu, "SP"), 0xFC);
+        assert_eq!(value(&cpu, "P"), 0xE4);
+        assert_eq!(cpu.read_byte(0x01FF), 0x10);
+        assert_eq!(cpu.read_byte(0x01FE), 0x00);
+        assert_eq!(cpu.read_byte(0x01FD), 0xE0);
+        plant(&mut cpu, 0x2000, &[0xEA]);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(cpu.pc, 0x2001);
+
+        cpu.pc = 0x1000;
+        cpu.sp = 0xFF;
+        cpu.p = 0xE4;
+        plant(&mut cpu, 0xFFFA, &[0x00, 0x30]);
+        cpu.set_nmi(true);
+        assert_eq!(cpu.step(), 7);
+        assert_eq!(cpu.pc, 0x3000);
+        assert_eq!(value(&cpu, "P"), 0xE4);
+        assert_eq!(cpu.read_byte(0x01FD), 0xE4);
+        plant(&mut cpu, 0x3000, &[0xEA]);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(cpu.pc, 0x3001);
+        cpu.set_nmi(false);
+        cpu.set_nmi(true);
+        assert_eq!(cpu.step(), 7);
+        assert_eq!(cpu.pc, 0x3000);
+        assert_eq!(cpu.read_byte(0x01FC), 0x30);
+        assert_eq!(cpu.read_byte(0x01FB), 0x01);
+
+        cpu.pc = 0x1000;
+        cpu.sp = 0xFF;
+        cpu.p = 0xE0;
+        cpu.set_irq(true);
+        cpu.set_nmi(false);
+        cpu.set_nmi(true);
+        assert_eq!(cpu.step(), 7);
+        assert_eq!(cpu.pc, 0x3000);
+
+        cpu.pc = 0x1000;
+        cpu.sp = 0xFF;
+        cpu.p = 0xE4;
+        cpu.set_nmi(false);
+        plant(&mut cpu, 0x1000, &[0x58, 0xEA]);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(cpu.pc, 0x1001);
+        assert_eq!(value(&cpu, "P"), 0xE0);
+        assert_eq!(cpu.step(), 7);
+        assert_eq!(cpu.pc, 0x2000);
+        assert_eq!(cpu.read_byte(0x01FE), 0x01);
+
+        cpu.pc = 0x1000;
+        cpu.sp = 0xFF;
+        cpu.p = 0xE0;
+        cpu.set_irq(false);
+        plant(&mut cpu, 0x1000, &[0x78, 0xEA]);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(value(&cpu, "P"), 0xE4);
+        cpu.set_irq(true);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(cpu.pc, 0x1002);
+    }
+
+    #[test]
+    fn rti_pulls_p_then_pc_without_adding_one() {
+        let mut cpu = ready(0x1000, 0x11, 0x22);
+        cpu.a = 0x33;
+        cpu.sp = 0xFC;
+        cpu.p = 0xE4;
+        plant(&mut cpu, 0x1000, &[0x40]);
+        plant(&mut cpu, 0x01FD, &[0x31, 0x34, 0x12]);
+        assert_eq!(cpu.step(), 6);
+        assert_eq!(cpu.pc, 0x1234);
+        assert_eq!(value(&cpu, "SP"), 0xFF);
+        assert_eq!(value(&cpu, "P"), 0x21);
+        assert_eq!(value(&cpu, "A"), 0x33);
+        assert_eq!(value(&cpu, "X"), 0x11);
+        assert_eq!(value(&cpu, "Y"), 0x22);
+
+        cpu.pc = 0x1000;
+        cpu.sp = 0xFC;
+        cpu.p = 0x24;
+        plant(&mut cpu, 0x01FD, &[0x20, 0x00, 0x40]);
+        plant(&mut cpu, 0x4000, &[0xEA]);
+        plant(&mut cpu, 0xFFFE, &[0x00, 0x20]);
+        cpu.set_irq(true);
+        assert_eq!(cpu.step(), 6);
+        assert_eq!(cpu.pc, 0x4000);
+        assert_eq!(value(&cpu, "P"), 0x20);
+        assert_eq!(cpu.step(), 7);
+        assert_eq!(cpu.pc, 0x2000);
+        assert_eq!(cpu.read_byte(0x01FE), 0x00);
+        assert_eq!(cpu.read_byte(0x01FD), 0x20);
     }
 }
