@@ -35,7 +35,7 @@ fmt: ## Format sources
 lint: ## Run clippy
 	@./.make/lint.sh
 
-quality: ## Format check, clippy, and the full suite
+quality: ## Format check, clippy, the full suite, and the isolation guard
 	@./.make/quality.sh
 
 coverage: ## Write an HTML line-coverage report

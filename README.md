@@ -53,7 +53,7 @@ make coverage            # Write an HTML line-coverage report
 make check               # Type-check
 make fmt                 # Format sources
 make lint                # Run clippy
-make quality             # Format check, clippy, and the full suite
+make quality             # Format check, clippy, the full suite, and the isolation guard
 make clean               # Remove target/
 ```
 
