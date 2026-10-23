@@ -1,0 +1,197 @@
+//! Command line of the `mojave` binary.
+//!
+//! `--help` prints usage and exits 0. Anything else unrecognized prints that
+//! usage on stderr and exits non-zero. No preset is registered, so every
+//! machine id is unknown.
+
+use std::io::Write;
+
+use crate::{LoadError, Roms, parse_load_bin};
+
+const USAGE: &str = "\
+Usage: mojave [--machine ID] [--load-bin PATH[@ADDR]] [--dump-reg] [--dump-mem START END] [--help]
+
+--machine ID            Preset id. Default: z80.
+--load-bin PATH[@ADDR]  Load a file at a hex address. Repeatable.
+--dump-reg              Print the register snapshot after the run.
+--dump-mem START END    Print bytes in the half-open hex range.
+--help                  Print this usage and exit.
+";
+
+struct Options {
+    machine: String,
+    loads: Vec<String>,
+    dump_reg: bool,
+    dump_mem: Option<(u16, u16)>,
+}
+
+/// Parse `args` and validate them. Returns the process exit code.
+pub fn run(
+    args: impl IntoIterator<Item = impl AsRef<str>>,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> i32 {
+    let args: Vec<String> = args
+        .into_iter()
+        .map(|arg| arg.as_ref().to_string())
+        .collect();
+    if args.iter().any(|arg| arg == "--help") {
+        return if write!(stdout, "{USAGE}").is_ok() {
+            0
+        } else {
+            1
+        };
+    }
+    let Some(options) = parse(&args) else {
+        let _ = write!(stderr, "{USAGE}");
+        return 1;
+    };
+    if let Err(err) = check_loads(&options.loads) {
+        let _ = writeln!(stderr, "{err}");
+        return 1;
+    }
+    if lookup_machine(&options.machine).is_none() {
+        let _ = writeln!(stderr, "unknown machine '{}'", options.machine);
+        return 1;
+    }
+    let _accepted = (options.dump_reg, options.dump_mem);
+    0
+}
+
+/// No preset is registered yet, so every id misses.
+fn lookup_machine(_id: &str) -> Option<()> {
+    None
+}
+
+fn parse(args: &[String]) -> Option<Options> {
+    let mut machine = String::from("z80");
+    let mut loads = Vec::new();
+    let mut dump_reg = false;
+    let mut dump_mem = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        index += 1;
+        match arg {
+            "--machine" => machine = args.get(index)?.clone(),
+            "--load-bin" => loads.push(args.get(index)?.clone()),
+            "--dump-reg" => {
+                dump_reg = true;
+                continue;
+            }
+            "--dump-mem" => {
+                let start = parse_hex(args.get(index)?)?;
+                let end = parse_hex(args.get(index + 1)?)?;
+                if end < start {
+                    return None;
+                }
+                dump_mem = Some((start, end));
+                index += 2;
+                continue;
+            }
+            _ => return None,
+        }
+        index += 1;
+    }
+    Some(Options {
+        machine,
+        loads,
+        dump_reg,
+        dump_mem,
+    })
+}
+
+fn parse_hex(text: &str) -> Option<u16> {
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    if digits.is_empty() {
+        return None;
+    }
+    u16::from_str_radix(digits, 16).ok()
+}
+
+fn check_loads(loads: &[String]) -> Result<(), String> {
+    let roms = Roms::from_process().map_err(|err| err.to_string())?;
+    for spec in loads {
+        let load = parse_load_bin(spec).map_err(|err| err.to_string())?;
+        if load.address.is_none() {
+            return Err(LoadError::MissingAddress.to_string());
+        }
+        let path = roms.expand(&load.path);
+        std::fs::File::open(&path)
+            .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{USAGE, run};
+
+    fn invoke(args: &[&str]) -> (i32, String, String) {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let status = run(args, &mut stdout, &mut stderr);
+        (
+            status,
+            String::from_utf8(stdout).unwrap(),
+            String::from_utf8(stderr).unwrap(),
+        )
+    }
+
+    #[test]
+    fn help_prints_usage_and_exits_0() {
+        let (status, stdout, stderr) = invoke(&["--help"]);
+        assert_eq!(status, 0);
+        assert_eq!(stdout, USAGE);
+        assert!(stderr.is_empty());
+        let (status, stdout, stderr) = invoke(&["--nope", "--help"]);
+        assert_eq!(status, 0);
+        assert_eq!(stdout, USAGE);
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_argument_prints_usage_on_stderr() {
+        let (status, stdout, stderr) = invoke(&["--nope"]);
+        assert_eq!(status, 1);
+        assert!(stdout.is_empty());
+        assert_eq!(stderr, USAGE);
+        let (status, _, stderr) = invoke(&["--dump-mem", "30", "10"]);
+        assert_eq!(status, 1);
+        assert_eq!(stderr, USAGE);
+        let (status, _, stderr) = invoke(&["--load-bin"]);
+        assert_eq!(status, 1);
+        assert_eq!(stderr, USAGE);
+    }
+
+    #[test]
+    fn an_unknown_machine_exits_non_zero() {
+        let (status, stdout, stderr) = invoke(&["--machine", "nope"]);
+        assert_eq!(status, 1);
+        assert!(stdout.is_empty());
+        assert_eq!(stderr, "unknown machine 'nope'\n");
+        let (status, _, stderr) = invoke(&[] as &[&str]);
+        assert_eq!(status, 1);
+        assert_eq!(stderr, "unknown machine 'z80'\n");
+    }
+
+    #[test]
+    fn a_missing_file_exits_non_zero_and_a_present_file_reaches_the_machine_check() {
+        let (status, _, stderr) = invoke(&["--load-bin", "/no/such/mojave-load.bin@1000"]);
+        assert_eq!(status, 1);
+        assert!(stderr.contains("/no/such/mojave-load.bin"));
+        assert!(!stderr.contains("unknown machine"));
+
+        let path = std::env::temp_dir().join(format!("mojave-cli-{}", std::process::id()));
+        std::fs::write(&path, [0x00]).unwrap();
+        let arg = format!("{}@10", path.display());
+        let (status, _, stderr) =
+            invoke(&["--load-bin", &arg, "--dump-reg", "--dump-mem", "0", "20"]);
+        let _removed = std::fs::remove_file(&path);
+        assert_eq!(status, 1);
+        assert_eq!(stderr, "unknown machine 'z80'\n");
+    }
+}
