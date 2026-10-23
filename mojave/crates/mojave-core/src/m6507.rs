@@ -22,12 +22,12 @@ impl M6507 {
         }
     }
 
-    /// Level of the external IRQ pin. The stub does not start an interrupt.
+    /// Level of the external IRQ pin. The pin does not start an interrupt.
     pub fn set_irq(&mut self, active: bool) {
         self.irq = active;
     }
 
-    /// Level of the external NMI pin. The stub does not start an interrupt.
+    /// Level of the external NMI pin. The pin does not start an interrupt.
     pub fn set_nmi(&mut self, active: bool) {
         self.nmi = active;
     }
@@ -217,5 +217,56 @@ mod tests {
         assert_eq!(value(&cpu, "P"), 0x24);
         assert_eq!(value(&cpu, "A"), 0);
         assert_eq!(value(&cpu, "SP"), 0);
+    }
+
+    #[test]
+    fn irq_and_nmi_pins_leave_the_next_instruction_running() {
+        let mut memory = Memory::new(0x2000, false);
+        memory.load(0x1FFC, &[0x00, 0x10]);
+        memory.load(0x1000, &[0x58, 0xEA, 0xA9, 0x42]);
+        memory.load(0x1FFA, &[0x00, 0x00]);
+        memory.load(0x1FFE, &[0xFF, 0xFF]);
+        let bus = Rc::new(RefCell::new(Bus::new()));
+        bus.borrow_mut()
+            .attach_memory(0x0000, 0x2000, memory)
+            .unwrap();
+        let mut cpu = M6507::new();
+        cpu.set_bus(Rc::clone(&bus));
+        cpu.reset();
+        cpu.set_irq(true);
+        cpu.set_nmi(true);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(value(&cpu, "PC"), 0x1001);
+        assert_eq!(value(&cpu, "P"), 0x20);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(value(&cpu, "PC"), 0x1002);
+        assert_eq!(cpu.step(), 2);
+        assert_eq!(value(&cpu, "PC"), 0x1004);
+        assert_eq!(value(&cpu, "A"), 0x42);
+    }
+
+    #[test]
+    fn brk_reads_the_vector_at_0x1ffe() {
+        let mut memory = Memory::new(0x2000, false);
+        memory.load(0x1FFC, &[0x00, 0x10]);
+        memory.load(0x1000, &[0x00, 0xEA]);
+        memory.load(0x1FFA, &[0x00, 0x00]);
+        memory.load(0x1FFE, &[0x34, 0x12]);
+        let bus = Rc::new(RefCell::new(Bus::new()));
+        bus.borrow_mut()
+            .attach_memory(0x0000, 0x2000, memory)
+            .unwrap();
+        let mut cpu = M6507::new();
+        cpu.set_bus(Rc::clone(&bus));
+        cpu.reset();
+        cpu.set_irq(true);
+        cpu.set_nmi(true);
+        assert_eq!(cpu.step(), 7);
+        assert_eq!(value(&cpu, "PC"), 0x1234);
+        assert_eq!(value(&cpu, "P"), 0x24);
+        assert_eq!(value(&cpu, "SP"), 0xFD);
+        assert_eq!(cpu.read_byte(0x0100), 0x10);
+        assert_eq!(cpu.read_byte(0x01FF), 0x02);
+        assert_eq!(cpu.read_byte(0x01FE), 0x34);
     }
 }
