@@ -16,11 +16,17 @@ pub struct M6502 {
     pc: u16,
     irq: bool,
     nmi: bool,
+    address_mask: u16,
 }
 
 impl M6502 {
     /// Registers at zero. `P` bit 5 is already 1. The reset vector is unread.
     pub fn new() -> Self {
+        Self::with_address_mask(0xFFFF)
+    }
+
+    /// Same register file, with bus addresses masked by `address_mask`.
+    pub(crate) fn with_address_mask(address_mask: u16) -> Self {
         Self {
             bus: None,
             pages: crate::cpu::PageTable::new(),
@@ -32,6 +38,7 @@ impl M6502 {
             pc: 0,
             irq: false,
             nmi: false,
+            address_mask,
         }
     }
 
@@ -51,14 +58,27 @@ impl M6502 {
 
     /// Read one byte through the page table.
     pub fn read_byte(&mut self, address: u16) -> u8 {
+        let address = self.map_address(address);
         let bus = self.bus();
         self.pages.read(&mut bus.borrow_mut(), address)
     }
 
     /// Write one byte through the page table. A read-only page misses and uses the bus.
     pub fn write_byte(&mut self, address: u16, value: u8) {
+        let address = self.map_address(address);
         let bus = self.bus();
         self.pages.write(&mut bus.borrow_mut(), address, value);
+    }
+
+    /// Placeholder fetch. The 6507 calls this so a later 6502 interrupt path stays off it.
+    pub(crate) fn step_placeholder(&mut self) -> u32 {
+        let _opcode = self.read_byte(self.pc);
+        self.pc = self.pc.wrapping_add(1);
+        2
+    }
+
+    fn map_address(&self, address: u16) -> u16 {
+        address & self.address_mask
     }
 
     fn status(&self) -> u8 {
@@ -90,10 +110,8 @@ impl Cpu for M6502 {
     }
 
     fn step(&mut self) -> u32 {
-        let _opcode = self.read_byte(self.pc);
-        self.pc = self.pc.wrapping_add(1);
         let _lines = (self.irq, self.nmi);
-        2
+        self.step_placeholder()
     }
 
     fn registers(&self) -> Vec<Register> {
