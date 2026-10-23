@@ -1,6 +1,6 @@
 //! Z80 with the primary dispatch table.
-//! `NOP`, `HALT`, the `00`–`3F` ops, `LD r,r'`, and the 8-bit ALU are real.
-//! `DJNZ`, `JR`, and opcodes from `C0` upward stay on the placeholder.
+//! `NOP`, `HALT`, the main set through the 8-bit ALU, and control flow are real.
+//! Prefixes and the remaining opcodes in `C0`–`FF` stay on the placeholder.
 
 use crate::{Cpu, Register, SharedBus};
 
@@ -167,6 +167,40 @@ impl Z80 {
         let low = self.fetch();
         let high = self.fetch();
         u16::from(low) | (u16::from(high) << 8)
+    }
+
+    fn push_word(&mut self, value: u16) {
+        self.sp = self.sp.wrapping_sub(1);
+        self.write_byte(self.sp, (value >> 8) as u8);
+        self.sp = self.sp.wrapping_sub(1);
+        self.write_byte(self.sp, value as u8);
+    }
+
+    fn pop_word(&mut self) -> u16 {
+        let low = self.read_byte(self.sp);
+        self.sp = self.sp.wrapping_add(1);
+        let high = self.read_byte(self.sp);
+        self.sp = self.sp.wrapping_add(1);
+        u16::from(low) | (u16::from(high) << 8)
+    }
+
+    /// `PUSH`/`POP` pairs. Index 3 is `AF`, unlike the `SP` pair of `LD`.
+    fn stack_pair(&self, index: u8) -> u16 {
+        match index {
+            0 => self.bc,
+            1 => self.de,
+            2 => self.hl,
+            _ => self.af,
+        }
+    }
+
+    fn set_stack_pair(&mut self, index: u8, value: u16) {
+        match index {
+            0 => self.bc = value,
+            1 => self.de = value,
+            2 => self.hl = value,
+            _ => self.af = value,
+        }
     }
 
     fn entry(name: &'static str, value: u16) -> Register {
@@ -655,6 +689,156 @@ mod dispatch {
         (result, out)
     }
 
+    /// `JR`, `DJNZ`, `JP`, `CALL`, `RET`, `RST`, `PUSH`, and `POP`.
+    pub(crate) fn control(cpu: &mut Z80) -> u32 {
+        let opcode = cpu.opcode;
+        match opcode {
+            0x10 => djnz(cpu),
+            0x18 => {
+                jump_relative(cpu);
+                12
+            }
+            0x20 | 0x28 | 0x30 | 0x38 => jr_cc(cpu),
+            0xC3 => {
+                cpu.pc = cpu.fetch_word();
+                10
+            }
+            0xC9 => {
+                cpu.pc = cpu.pop_word();
+                10
+            }
+            0xCD => call_abs(cpu),
+            0xE9 => {
+                cpu.pc = cpu.hl;
+                4
+            }
+            _ if (opcode & 7) == 0 => ret_cc(cpu),
+            _ if (opcode & 7) == 1 => pop_pair(cpu),
+            _ if (opcode & 7) == 2 => jp_cc(cpu),
+            _ if (opcode & 7) == 4 => call_cc(cpu),
+            _ if (opcode & 7) == 5 => push_pair(cpu),
+            _ if (opcode & 7) == 7 => rst(cpu),
+            _ => 4,
+        }
+    }
+
+    pub(crate) const fn is_control(opcode: u8) -> bool {
+        match opcode {
+            0x10 | 0x18 | 0x20 | 0x28 | 0x30 | 0x38 => true,
+            0xC0..=0xFF => match opcode & 7 {
+                0 | 2 | 4 | 7 => true,
+                1 => (opcode & 0x08) == 0 || opcode == 0xC9 || opcode == 0xE9,
+                3 => opcode == 0xC3,
+                5 => (opcode & 0x08) == 0 || opcode == 0xCD,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn condition(cpu: &Z80, cond: u8) -> bool {
+        let flags = cpu.f();
+        match cond {
+            0 => flags & FLAG_Z == 0,
+            1 => flags & FLAG_Z != 0,
+            2 => flags & FLAG_C == 0,
+            3 => flags & FLAG_C != 0,
+            4 => flags & FLAG_PV == 0,
+            5 => flags & FLAG_PV != 0,
+            6 => flags & FLAG_S == 0,
+            _ => flags & FLAG_S != 0,
+        }
+    }
+
+    fn jump_relative(cpu: &mut Z80) {
+        let disp = cpu.fetch().cast_signed();
+        cpu.pc = cpu.pc.wrapping_add_signed(i16::from(disp));
+    }
+
+    fn djnz(cpu: &mut Z80) -> u32 {
+        let b = cpu.reg(0).wrapping_sub(1);
+        cpu.set_reg(0, b);
+        if b == 0 {
+            let _disp = cpu.fetch();
+            8
+        } else {
+            jump_relative(cpu);
+            13
+        }
+    }
+
+    fn jr_cc(cpu: &mut Z80) -> u32 {
+        let cond = (cpu.opcode >> 3) & 3;
+        if condition(cpu, cond) {
+            jump_relative(cpu);
+            12
+        } else {
+            let _disp = cpu.fetch();
+            7
+        }
+    }
+
+    fn ret_cc(cpu: &mut Z80) -> u32 {
+        let y = (cpu.opcode >> 3) & 7;
+        if condition(cpu, y) {
+            cpu.pc = cpu.pop_word();
+            11
+        } else {
+            5
+        }
+    }
+
+    fn jp_cc(cpu: &mut Z80) -> u32 {
+        let y = (cpu.opcode >> 3) & 7;
+        let dest = cpu.fetch_word();
+        if condition(cpu, y) {
+            cpu.pc = dest;
+        }
+        10
+    }
+
+    fn call_abs(cpu: &mut Z80) -> u32 {
+        let dest = cpu.fetch_word();
+        let ret = cpu.pc;
+        cpu.push_word(ret);
+        cpu.pc = dest;
+        17
+    }
+
+    fn call_cc(cpu: &mut Z80) -> u32 {
+        let y = (cpu.opcode >> 3) & 7;
+        let dest = cpu.fetch_word();
+        if condition(cpu, y) {
+            let ret = cpu.pc;
+            cpu.push_word(ret);
+            cpu.pc = dest;
+            17
+        } else {
+            10
+        }
+    }
+
+    fn rst(cpu: &mut Z80) -> u32 {
+        let ret = cpu.pc;
+        cpu.push_word(ret);
+        cpu.pc = u16::from(cpu.opcode & 0x38);
+        11
+    }
+
+    fn pop_pair(cpu: &mut Z80) -> u32 {
+        let pair = ((cpu.opcode >> 3) & 7) >> 1;
+        let value = cpu.pop_word();
+        cpu.set_stack_pair(pair, value);
+        10
+    }
+
+    fn push_pair(cpu: &mut Z80) -> u32 {
+        let pair = ((cpu.opcode >> 3) & 7) >> 1;
+        let value = cpu.stack_pair(pair);
+        cpu.push_word(value);
+        11
+    }
+
     const fn table() -> [Handler; 256] {
         let mut handlers = [primary_stub as Handler; 256];
         handlers[0x00] = nop;
@@ -683,6 +867,13 @@ mod dispatch {
         while opcode < 0xC0 {
             handlers[opcode as usize] = alu_a;
             opcode += 1;
+        }
+        let mut slot = 0u16;
+        while slot < 256 {
+            if is_control(slot as u8) {
+                handlers[slot as usize] = control;
+            }
+            slot += 1;
         }
         handlers
     }
@@ -818,7 +1009,7 @@ mod tests {
     fn nop_and_the_placeholder_take_four_cycles_and_increment_r() {
         let mut memory = Flat::new(0x400, false);
         memory.data[0] = 0x00;
-        memory.data[1] = 0xC3;
+        memory.data[1] = 0xC6;
         let reads = Rc::clone(&memory.reads);
         let bus = Rc::new(RefCell::new(Bus::new()));
         bus.borrow_mut()
@@ -1039,6 +1230,8 @@ mod tests {
                 dispatch::ld_r_r
             } else if (0x80..0xC0).contains(&opcode) {
                 dispatch::alu_a
+            } else if dispatch::is_control(opcode as u8) {
+                dispatch::control
             } else {
                 dispatch::primary_stub
             };
@@ -1646,5 +1839,171 @@ mod tests {
         assert_eq!(value(&cpu, "A"), 0x10);
         assert_eq!(value(&cpu, "F"), 0x3A);
         assert_eq!(bus.borrow_mut().read(0x0210), 0x01);
+    }
+
+    fn flag_byte(cond: u8, met: bool) -> u8 {
+        let mask = match cond {
+            0 | 1 => 0x40,
+            2 | 3 => 0x01,
+            4 | 5 => 0x04,
+            _ => 0x80,
+        };
+        if met == (cond & 1 == 1) { mask } else { 0 }
+    }
+
+    #[test]
+    fn jr_and_djnz_consume_the_displacement() {
+        let (cpu, _, cycles) = step_bytes(&[0x18, 0x05], |_| {});
+        assert_eq!(cycles, 12);
+        assert_eq!(cpu.pc, 7);
+
+        let (cpu, _, cycles) = step_bytes(&[0x18, 0xFE], |cpu| cpu.r = 0xFF);
+        assert_eq!(cycles, 12);
+        assert_eq!(cpu.pc, 0);
+        assert_eq!(value(&cpu, "R"), 0x80);
+
+        for (opcode, cond) in [(0x20u8, 0u8), (0x28, 1), (0x30, 2), (0x38, 3)] {
+            for met in [true, false] {
+                let (cpu, _, cycles) = step_bytes(&[opcode, 0x05], |cpu| {
+                    cpu.af = u16::from(flag_byte(cond, met));
+                });
+                assert_eq!(cycles, if met { 12 } else { 7 }, "{opcode:#04x} {met}");
+                assert_eq!(cpu.pc, if met { 7 } else { 2 }, "{opcode:#04x} {met}");
+            }
+        }
+
+        let (mut cpu, _, cycles) = step_bytes(&[0x10, 0xFE], |cpu| {
+            cpu.bc = 0x0200;
+            cpu.af = 0x00FF;
+        });
+        assert_eq!(cycles, 13);
+        assert_eq!(cpu.pc, 0);
+        assert_eq!(cpu.bc, 0x0100);
+        assert_eq!(value(&cpu, "F"), 0xFF);
+        assert_eq!(cpu.step(), 8);
+        assert_eq!(cpu.pc, 2);
+        assert_eq!(cpu.bc, 0);
+        assert_eq!(value(&cpu, "F"), 0xFF);
+    }
+
+    #[test]
+    fn jumps_calls_and_returns_follow_the_condition() {
+        let (cpu, _, cycles) = step_bytes(&[0xC3, 0x50, 0x01], |cpu| cpu.r = 0xFF);
+        assert_eq!(cycles, 10);
+        assert_eq!(cpu.pc, 0x0150);
+        assert_eq!(value(&cpu, "R"), 0x80);
+
+        let (cpu, _, cycles) = step_bytes(&[0xE9], |cpu| cpu.hl = 0x0220);
+        assert_eq!(cycles, 4);
+        assert_eq!(cpu.pc, 0x0220);
+        assert_eq!(cpu.hl, 0x0220);
+
+        let (cpu, bus, cycles) = step_bytes(&[0xCD, 0x50, 0x01], |cpu| cpu.sp = 0x0300);
+        assert_eq!(cycles, 17);
+        assert_eq!(cpu.pc, 0x0150);
+        assert_eq!(cpu.sp, 0x02FE);
+        assert_eq!(bus.borrow_mut().read(0x02FE), 0x03);
+        assert_eq!(bus.borrow_mut().read(0x02FF), 0x00);
+
+        let (cpu, _, cycles) = step_bytes(&[0xC9], |cpu| {
+            cpu.sp = 0x0300;
+            cpu.write_byte(0x0300, 0x50);
+            cpu.write_byte(0x0301, 0x01);
+        });
+        assert_eq!(cycles, 10);
+        assert_eq!(cpu.pc, 0x0150);
+        assert_eq!(cpu.sp, 0x0302);
+
+        for cond in 0u8..8 {
+            let flags = |met| u16::from(flag_byte(cond, met));
+            let jp = 0xC2 + cond * 8;
+            for met in [true, false] {
+                let (cpu, _, cycles) = step_bytes(&[jp, 0x50, 0x01], |cpu| cpu.af = flags(met));
+                assert_eq!(cycles, 10, "{jp:#04x} {met}");
+                assert_eq!(cpu.pc, if met { 0x0150 } else { 3 }, "{jp:#04x} {met}");
+            }
+
+            let ret = 0xC0 + cond * 8;
+            for met in [true, false] {
+                let (cpu, _, cycles) = step_bytes(&[ret], |cpu| {
+                    cpu.af = flags(met);
+                    cpu.sp = 0x0300;
+                    cpu.write_byte(0x0300, 0x50);
+                    cpu.write_byte(0x0301, 0x01);
+                });
+                if met {
+                    assert_eq!(cycles, 11, "{ret:#04x}");
+                    assert_eq!(cpu.pc, 0x0150, "{ret:#04x}");
+                    assert_eq!(cpu.sp, 0x0302, "{ret:#04x}");
+                } else {
+                    assert_eq!(cycles, 5, "{ret:#04x}");
+                    assert_eq!(cpu.pc, 1, "{ret:#04x}");
+                    assert_eq!(cpu.sp, 0x0300, "{ret:#04x}");
+                }
+            }
+
+            let call = 0xC4 + cond * 8;
+            for met in [true, false] {
+                let (cpu, bus, cycles) = step_bytes(&[call, 0x50, 0x01], |cpu| {
+                    cpu.af = flags(met);
+                    cpu.sp = 0x0300;
+                });
+                if met {
+                    assert_eq!(cycles, 17, "{call:#04x}");
+                    assert_eq!(cpu.pc, 0x0150, "{call:#04x}");
+                    assert_eq!(cpu.sp, 0x02FE, "{call:#04x}");
+                    assert_eq!(bus.borrow_mut().read(0x02FE), 0x03, "{call:#04x}");
+                    assert_eq!(bus.borrow_mut().read(0x02FF), 0x00, "{call:#04x}");
+                } else {
+                    assert_eq!(cycles, 10, "{call:#04x}");
+                    assert_eq!(cpu.pc, 3, "{call:#04x}");
+                    assert_eq!(cpu.sp, 0x0300, "{call:#04x}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rst_pushes_the_next_pc_and_push_pop_round_trip() {
+        for opcode in [0xC7u8, 0xCF, 0xD7, 0xDF, 0xE7, 0xEF, 0xF7, 0xFF] {
+            let (cpu, bus, cycles) = step_bytes(&[opcode], |cpu| cpu.sp = 0x0300);
+            assert_eq!(cycles, 11, "{opcode:#04x}");
+            assert_eq!(cpu.pc, u16::from(opcode & 0x38), "{opcode:#04x}");
+            assert_eq!(cpu.sp, 0x02FE, "{opcode:#04x}");
+            assert_eq!(bus.borrow_mut().read(0x02FE), 0x01, "{opcode:#04x}");
+            assert_eq!(bus.borrow_mut().read(0x02FF), 0x00, "{opcode:#04x}");
+        }
+
+        let pairs = [
+            (0xC5u8, 0xC1u8, "BC"),
+            (0xD5, 0xD1, "DE"),
+            (0xE5, 0xE1, "HL"),
+            (0xF5, 0xF1, "AF"),
+        ];
+        for (push, pop, name) in pairs {
+            let (mut cpu, bus, cycles) = step_bytes(&[push, pop], |cpu| {
+                match push {
+                    0xC5 => cpu.bc = 0x12B5,
+                    0xD5 => cpu.de = 0x12B5,
+                    0xE5 => cpu.hl = 0x12B5,
+                    _ => cpu.af = 0x12B5,
+                }
+                cpu.sp = 0x0300;
+            });
+            assert_eq!(cycles, 11, "{push:#04x}");
+            assert_eq!(cpu.sp, 0x02FE, "{push:#04x}");
+            assert_eq!(bus.borrow_mut().read(0x02FE), 0xB5, "{push:#04x}");
+            assert_eq!(bus.borrow_mut().read(0x02FF), 0x12, "{push:#04x}");
+            assert_eq!(value(&cpu, name), 0x12B5, "{push:#04x}");
+            match pop {
+                0xC1 => cpu.bc = 0,
+                0xD1 => cpu.de = 0,
+                0xE1 => cpu.hl = 0,
+                _ => cpu.af = 0,
+            }
+            assert_eq!(cpu.step(), 10, "{pop:#04x}");
+            assert_eq!(value(&cpu, name), 0x12B5, "{pop:#04x}");
+            assert_eq!(cpu.sp, 0x0300, "{pop:#04x}");
+        }
     }
 }
