@@ -1,5 +1,5 @@
 //! Z80 with the primary dispatch table.
-//! `NOP`, `HALT`, the main set through `CB`, and the documented `ED` set are real.
+//! `NOP`, `HALT`, the main set through `CB`, and every `ED` byte are real.
 //! `DD`, `FD`, and the remaining opcodes stay on the placeholder.
 
 use crate::{Cpu, Register, SharedBus};
@@ -925,7 +925,7 @@ mod dispatch {
         flags
     }
 
-    /// Documented `ED` opcodes. Other second bytes are 8-cycle fetches until their task.
+    /// Every `ED` second byte. Duplicates share the documented effect. The rest are 8-cycle `NOP`s.
     pub(crate) fn ed(cpu: &mut Z80) -> u32 {
         let opcode = cpu.fetch();
         cpu.bump_r();
@@ -942,20 +942,23 @@ mod dispatch {
             }
             0x43 | 0x53 | 0x63 | 0x73 => store_pair(cpu, (opcode >> 4) & 3),
             0x4B | 0x5B | 0x6B | 0x7B => load_pair(cpu, (opcode >> 4) & 3),
-            0x44 => neg(cpu),
-            0x45 | 0x4D => retn(cpu),
-            0x46 => {
+            0x44 | 0x4C | 0x54 | 0x5C | 0x64 | 0x6C | 0x74 | 0x7C => neg(cpu),
+            0x45 | 0x55 | 0x65 | 0x75 | 0x4D | 0x5D | 0x6D | 0x7D => retn(cpu),
+            0x46 | 0x4E | 0x66 | 0x6E => {
                 cpu.im = 0;
                 8
             }
-            0x56 => {
+            0x56 | 0x76 => {
                 cpu.im = 1;
                 8
             }
-            0x5E => {
+            0x5E | 0x7E => {
                 cpu.im = 2;
                 8
             }
+            0x70 => in_f(cpu),
+            0x71 => out_zero(cpu),
+            0x77 | 0x7F => 8,
             0x47 => {
                 cpu.i = cpu.a();
                 9
@@ -1000,6 +1003,18 @@ mod dispatch {
         let value = cpu.reg(reg);
         let port = cpu.bc;
         cpu.write_port(port, value);
+        12
+    }
+
+    fn in_f(cpu: &mut Z80) -> u32 {
+        let value = cpu.read_port(cpu.bc);
+        cpu.set_f(io_flags(value, cpu.f()));
+        12
+    }
+
+    fn out_zero(cpu: &mut Z80) -> u32 {
+        let port = cpu.bc;
+        cpu.write_port(port, 0);
         12
     }
 
@@ -3175,42 +3190,106 @@ mod tests {
     }
 
     #[test]
-    fn an_unassigned_ed_byte_consumes_both_fetches() {
-        let (cpu, _, cycles) = run_ed(0x00, &[], |_| {});
-        assert_eq!(cycles, 8);
-        assert_eq!(cpu.pc, 2);
-        assert_eq!(value(&cpu, "R"), 2);
-        assert_eq!(cpu.af, 0);
+    fn ed_duplicates_repeat_neg_ret_and_im() {
+        for opcode in [0x44u8, 0x4C, 0x54, 0x5C, 0x64, 0x6C, 0x74, 0x7C] {
+            let (cpu, _, cycles) = run_ed(opcode, &[], |cpu| cpu.af = 0x0128);
+            assert_eq!(cycles, 8, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "A"), 0xFF, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "F"), 0xBB, "{opcode:#04x}");
+        }
 
-        let (cpu, _, cycles) = run_ed(0x4C, &[], |cpu| cpu.af = 0x0100);
-        assert_eq!(cycles, 8);
-        assert_eq!(cpu.pc, 2);
-        assert_eq!(value(&cpu, "A"), 0x01);
+        for opcode in [0x45u8, 0x55, 0x65, 0x75, 0x4D, 0x5D, 0x6D, 0x7D] {
+            let (cpu, _, cycles) = run_ed(opcode, &[], |cpu| {
+                cpu.sp = 0x0100;
+                cpu.iff1 = false;
+                cpu.iff2 = true;
+                cpu.write_byte(0x0100, 0x34);
+                cpu.write_byte(0x0101, 0x12);
+            });
+            assert_eq!(cycles, 14, "{opcode:#04x}");
+            assert_eq!(cpu.pc, 0x1234, "{opcode:#04x}");
+            assert!(cpu.iff1, "{opcode:#04x}");
+        }
 
+        for (opcode, im) in [
+            (0x46u8, 0u8),
+            (0x4E, 0),
+            (0x66, 0),
+            (0x6E, 0),
+            (0x56, 1),
+            (0x76, 1),
+            (0x5E, 2),
+            (0x7E, 2),
+        ] {
+            let (cpu, _, cycles) = run_ed(opcode, &[], |cpu| cpu.im = if im == 2 { 0 } else { 2 });
+            assert_eq!(cycles, 8, "{opcode:#04x}");
+            assert_eq!(cpu.im, im, "{opcode:#04x}");
+        }
+    }
+
+    #[test]
+    fn ed_70_reads_the_port_and_ed_71_writes_zero() {
         let reads = Rc::new(RefCell::new(Vec::new()));
         let writes = Rc::new(RefCell::new(Vec::new()));
         let (cpu, _, cycles) = run_ed(0x70, &[], {
             let reads = Rc::clone(&reads);
             let writes = Rc::clone(&writes);
             move |cpu| {
-                cpu.bc = 0x0010;
-                cpu.af = 0x1101;
+                cpu.bc = 0x1234;
+                cpu.af = 0x1129;
+                plant_port(cpu, 0x80, reads, writes);
+            }
+        });
+        assert_eq!(cycles, 12);
+        assert_eq!(value(&cpu, "A"), 0x11);
+        assert_eq!(cpu.bc, 0x1234);
+        assert_eq!(value(&cpu, "F"), 0xA9);
+        assert_eq!(reads.borrow().as_slice(), &[0x1234]);
+        assert!(writes.borrow().is_empty());
+
+        let (cpu, _, _) = run_ed(0x70, &[], |cpu| {
+            cpu.bc = 0x0007;
+            cpu.af = 0x5500;
+            attach_logged_port(&cpu.bus(), 0x00);
+        });
+        assert_eq!(value(&cpu, "A"), 0x55);
+        assert_eq!(cpu.bc, 0x0007);
+        assert_eq!(value(&cpu, "F"), 0x44);
+
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        let reads = Rc::new(RefCell::new(Vec::new()));
+        let (cpu, _, cycles) = run_ed(0x71, &[], {
+            let writes = Rc::clone(&writes);
+            let reads = Rc::clone(&reads);
+            move |cpu| {
+                cpu.bc = 0x1234;
+                cpu.af = 0xFFFF;
                 plant_port(cpu, 0xFF, reads, writes);
             }
         });
-        assert_eq!(cycles, 8);
-        assert_eq!(value(&cpu, "A"), 0x11);
-        assert_eq!(value(&cpu, "F"), 0x01);
+        assert_eq!(cycles, 12);
+        assert_eq!(cpu.af, 0xFFFF);
+        assert_eq!(cpu.bc, 0x1234);
+        assert_eq!(writes.borrow().as_slice(), &[(0x1234, 0x00)]);
         assert!(reads.borrow().is_empty());
+    }
 
-        let writes = Rc::new(RefCell::new(Vec::new()));
-        let (_, _, _) = run_ed(0x71, &[], {
-            let writes = Rc::clone(&writes);
-            move |cpu| {
-                cpu.bc = 0x0010;
-                plant_port(cpu, 0, Rc::new(RefCell::new(Vec::new())), writes);
-            }
-        });
-        assert!(writes.borrow().is_empty());
+    #[test]
+    fn an_ed_byte_outside_the_table_is_an_eight_cycle_nop() {
+        for opcode in [0x00u8, 0x3F, 0x77, 0x7F, 0x80, 0x9F, 0xC0, 0xFF] {
+            let (cpu, _, cycles) = run_ed(opcode, &[], |cpu| {
+                cpu.af = 0x1234;
+                cpu.bc = 0x5678;
+                cpu.hl = 0x9ABC;
+                cpu.im = 2;
+            });
+            assert_eq!(cycles, 8, "{opcode:#04x}");
+            assert_eq!(cpu.pc, 2, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "R"), 2, "{opcode:#04x}");
+            assert_eq!(cpu.af, 0x1234, "{opcode:#04x}");
+            assert_eq!(cpu.bc, 0x5678, "{opcode:#04x}");
+            assert_eq!(cpu.hl, 0x9ABC, "{opcode:#04x}");
+            assert_eq!(cpu.im, 2, "{opcode:#04x}");
+        }
     }
 }
