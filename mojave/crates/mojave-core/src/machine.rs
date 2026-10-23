@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::{Bus, Cpu, Device, Overlap, SharedBus};
+use crate::{Bus, Cpu, Device, Overlap, ScreenRegistry, SharedBus, SharedFramebuffer};
 
 /// Composite machine. `guest_cpu_clock_hz` defaults to `0`.
 pub struct Machine<C: Cpu> {
@@ -14,6 +14,7 @@ pub struct Machine<C: Cpu> {
     bus: SharedBus,
     devices: Vec<Rc<RefCell<dyn Device>>>,
     guest_cpu_clock_hz: u32,
+    screen: Option<SharedFramebuffer>,
 }
 
 /// Bus mapping that forwards to the device the machine owns.
@@ -51,6 +52,7 @@ impl<C: Cpu> Machine<C> {
             bus,
             devices: Vec::new(),
             guest_cpu_clock_hz: 0,
+            screen: None,
         }
     }
 
@@ -67,6 +69,31 @@ impl<C: Cpu> Machine<C> {
     /// The bus shared with the CPU. Callers attach port devices here.
     pub fn bus(&self) -> SharedBus {
         Rc::clone(&self.bus)
+    }
+
+    /// The screen this machine requested, if it asked for one.
+    pub fn screen(&self) -> Option<SharedFramebuffer> {
+        self.screen.as_ref().map(Rc::clone)
+    }
+
+    /// Ask `registry` for `id`, creating that framebuffer on the first request.
+    ///
+    /// `None` leaves this machine without a screen and does not create one.
+    /// A second request for an id that already exists keeps the first size.
+    pub fn request_screen(
+        &mut self,
+        registry: &mut ScreenRegistry,
+        id: Option<&str>,
+        width: u16,
+        height: u16,
+    ) -> Option<SharedFramebuffer> {
+        let Some(id) = id else {
+            self.screen = None;
+            return None;
+        };
+        let screen = registry.request(id, width, height);
+        self.screen = Some(Rc::clone(&screen));
+        Some(screen)
     }
 
     /// Stored guest clock in hertz. `0` means the host must not pace.

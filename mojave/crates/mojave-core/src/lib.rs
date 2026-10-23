@@ -11,6 +11,7 @@ pub mod m6507;
 pub mod machine;
 pub mod memory;
 pub mod port;
+pub mod screen;
 pub mod tty;
 pub mod z80;
 
@@ -26,6 +27,7 @@ pub use m6507::M6507;
 pub use machine::Machine;
 pub use memory::Memory;
 pub use port::PortDevice;
+pub use screen::{ScreenRegistry, SharedFramebuffer};
 pub use tty::Tty;
 pub use z80::Z80;
 
