@@ -1,6 +1,6 @@
 //! Z80 with the primary dispatch table.
-//! `NOP`, `HALT`, the main set through control flow, and the `CB` prefix are real.
-//! `ED`, `DD`, `FD`, and the remaining opcodes in `C0`–`FF` stay on the placeholder.
+//! `NOP`, `HALT`, the main set through `CB`, and the documented `ED` set are real.
+//! `DD`, `FD`, and the remaining opcodes stay on the placeholder.
 
 use crate::{Cpu, Register, SharedBus};
 
@@ -74,6 +74,14 @@ impl Z80 {
     pub fn write_byte(&mut self, address: u16, value: u8) {
         let bus = self.bus();
         self.pages.write(&mut bus.borrow_mut(), address, value);
+    }
+
+    fn read_port(&mut self, port: u16) -> u8 {
+        self.bus().borrow_mut().read_port(port)
+    }
+
+    fn write_port(&mut self, port: u16, value: u8) {
+        self.bus().borrow_mut().write_port(port, value);
     }
 
     fn bump_r(&mut self) {
@@ -917,6 +925,322 @@ mod dispatch {
         flags
     }
 
+    /// Documented `ED` opcodes. Other second bytes are 8-cycle fetches until their task.
+    pub(crate) fn ed(cpu: &mut Z80) -> u32 {
+        let opcode = cpu.fetch();
+        cpu.bump_r();
+        match opcode {
+            0x40 | 0x48 | 0x50 | 0x58 | 0x60 | 0x68 | 0x78 => in_c(cpu, (opcode >> 3) & 7),
+            0x41 | 0x49 | 0x51 | 0x59 | 0x61 | 0x69 | 0x79 => out_c(cpu, (opcode >> 3) & 7),
+            0x42 | 0x52 | 0x62 | 0x72 => {
+                let value = cpu.pair((opcode >> 4) & 3);
+                sbc_hl(cpu, value)
+            }
+            0x4A | 0x5A | 0x6A | 0x7A => {
+                let value = cpu.pair((opcode >> 4) & 3);
+                adc_hl(cpu, value)
+            }
+            0x43 | 0x53 | 0x63 | 0x73 => store_pair(cpu, (opcode >> 4) & 3),
+            0x4B | 0x5B | 0x6B | 0x7B => load_pair(cpu, (opcode >> 4) & 3),
+            0x44 => neg(cpu),
+            0x45 | 0x4D => retn(cpu),
+            0x46 => {
+                cpu.im = 0;
+                8
+            }
+            0x56 => {
+                cpu.im = 1;
+                8
+            }
+            0x5E => {
+                cpu.im = 2;
+                8
+            }
+            0x47 => {
+                cpu.i = cpu.a();
+                9
+            }
+            0x4F => {
+                cpu.r = cpu.a();
+                9
+            }
+            0x57 => ld_a_ir(cpu, cpu.i),
+            0x5F => ld_a_ir(cpu, cpu.r),
+            0x67 => rrd(cpu),
+            0x6F => rld(cpu),
+            0xA0 => block_ld(cpu, 1, false),
+            0xA8 => block_ld(cpu, -1, false),
+            0xB0 => block_ld(cpu, 1, true),
+            0xB8 => block_ld(cpu, -1, true),
+            0xA1 => block_cp(cpu, 1, false),
+            0xA9 => block_cp(cpu, -1, false),
+            0xB1 => block_cp(cpu, 1, true),
+            0xB9 => block_cp(cpu, -1, true),
+            0xA2 => block_in(cpu, 1, false),
+            0xAA => block_in(cpu, -1, false),
+            0xB2 => block_in(cpu, 1, true),
+            0xBA => block_in(cpu, -1, true),
+            0xA3 => block_out(cpu, 1, false),
+            0xAB => block_out(cpu, -1, false),
+            0xB3 => block_out(cpu, 1, true),
+            0xBB => block_out(cpu, -1, true),
+            _ => 8,
+        }
+    }
+
+    fn in_c(cpu: &mut Z80, reg: u8) -> u32 {
+        let value = cpu.read_port(cpu.bc);
+        let flags = io_flags(value, cpu.f());
+        cpu.set_reg(reg, value);
+        cpu.set_f(flags);
+        12
+    }
+
+    fn out_c(cpu: &mut Z80, reg: u8) -> u32 {
+        let value = cpu.reg(reg);
+        let port = cpu.bc;
+        cpu.write_port(port, value);
+        12
+    }
+
+    fn io_flags(value: u8, old: u8) -> u8 {
+        let mut flags = old & (FLAG_C | FLAG_UNDOC);
+        if (value & 0x80) != 0 {
+            flags |= FLAG_S;
+        }
+        if value == 0 {
+            flags |= FLAG_Z;
+        }
+        if value.count_ones().is_multiple_of(2) {
+            flags |= FLAG_PV;
+        }
+        flags
+    }
+
+    fn sbc_hl(cpu: &mut Z80, value: u16) -> u32 {
+        let hl = cpu.hl;
+        let carry = u16::from((cpu.f() & FLAG_C) != 0);
+        let result = hl.wrapping_sub(value).wrapping_sub(carry);
+        let mut flags = cpu.f() & FLAG_UNDOC;
+        if (result & 0x8000) != 0 {
+            flags |= FLAG_S;
+        }
+        if result == 0 {
+            flags |= FLAG_Z;
+        }
+        if (hl & 0x0FFF) < (value & 0x0FFF) + carry {
+            flags |= FLAG_H;
+        }
+        if ((hl ^ value) & (hl ^ result) & 0x8000) != 0 {
+            flags |= FLAG_PV;
+        }
+        flags |= FLAG_N;
+        if u32::from(hl) < u32::from(value) + u32::from(carry) {
+            flags |= FLAG_C;
+        }
+        cpu.hl = result;
+        cpu.set_f(flags);
+        15
+    }
+
+    fn adc_hl(cpu: &mut Z80, value: u16) -> u32 {
+        let hl = cpu.hl;
+        let carry = u16::from((cpu.f() & FLAG_C) != 0);
+        let sum = u32::from(hl) + u32::from(value) + u32::from(carry);
+        let result = sum as u16;
+        let mut flags = cpu.f() & FLAG_UNDOC;
+        if (result & 0x8000) != 0 {
+            flags |= FLAG_S;
+        }
+        if result == 0 {
+            flags |= FLAG_Z;
+        }
+        if (hl & 0x0FFF) + (value & 0x0FFF) + carry > 0x0FFF {
+            flags |= FLAG_H;
+        }
+        if ((hl ^ result) & (value ^ result) & 0x8000) != 0 {
+            flags |= FLAG_PV;
+        }
+        if sum > 0xFFFF {
+            flags |= FLAG_C;
+        }
+        cpu.hl = result;
+        cpu.set_f(flags);
+        15
+    }
+
+    fn store_pair(cpu: &mut Z80, pair: u8) -> u32 {
+        let address = cpu.fetch_word();
+        let value = cpu.pair(pair);
+        cpu.write_byte(address, value as u8);
+        cpu.write_byte(address.wrapping_add(1), (value >> 8) as u8);
+        20
+    }
+
+    fn load_pair(cpu: &mut Z80, pair: u8) -> u32 {
+        let address = cpu.fetch_word();
+        let low = cpu.read_byte(address);
+        let high = cpu.read_byte(address.wrapping_add(1));
+        cpu.set_pair(pair, u16::from(low) | (u16::from(high) << 8));
+        20
+    }
+
+    fn neg(cpu: &mut Z80) -> u32 {
+        let (result, flags) = sub_flags(0, cpu.a(), 0, cpu.f());
+        cpu.set_a(result);
+        cpu.set_f(flags);
+        8
+    }
+
+    fn retn(cpu: &mut Z80) -> u32 {
+        cpu.pc = cpu.pop_word();
+        cpu.iff1 = cpu.iff2;
+        14
+    }
+
+    fn ld_a_ir(cpu: &mut Z80, value: u8) -> u32 {
+        let mut flags = cpu.f() & (FLAG_C | FLAG_UNDOC);
+        if (value & 0x80) != 0 {
+            flags |= FLAG_S;
+        }
+        if value == 0 {
+            flags |= FLAG_Z;
+        }
+        if cpu.iff2 {
+            flags |= FLAG_PV;
+        }
+        cpu.set_a(value);
+        cpu.set_f(flags);
+        9
+    }
+
+    fn rld(cpu: &mut Z80) -> u32 {
+        let a = cpu.a();
+        let mem = cpu.read_byte(cpu.hl);
+        let new_a = (a & 0xF0) | (mem >> 4);
+        let new_mem = mem.wrapping_shl(4) | (a & 0x0F);
+        cpu.write_byte(cpu.hl, new_mem);
+        cpu.set_a(new_a);
+        cpu.set_f(nibble_flags(new_a, cpu.f()));
+        18
+    }
+
+    fn rrd(cpu: &mut Z80) -> u32 {
+        let a = cpu.a();
+        let mem = cpu.read_byte(cpu.hl);
+        let new_a = (a & 0xF0) | (mem & 0x0F);
+        let new_mem = (a & 0x0F).wrapping_shl(4) | (mem >> 4);
+        cpu.write_byte(cpu.hl, new_mem);
+        cpu.set_a(new_a);
+        cpu.set_f(nibble_flags(new_a, cpu.f()));
+        18
+    }
+
+    fn nibble_flags(value: u8, old: u8) -> u8 {
+        let mut flags = old & (FLAG_C | FLAG_UNDOC);
+        if (value & 0x80) != 0 {
+            flags |= FLAG_S;
+        }
+        if value == 0 {
+            flags |= FLAG_Z;
+        }
+        if value.count_ones().is_multiple_of(2) {
+            flags |= FLAG_PV;
+        }
+        flags
+    }
+
+    fn block_ld(cpu: &mut Z80, step: i16, repeat: bool) -> u32 {
+        let byte = cpu.read_byte(cpu.hl);
+        let de = cpu.de;
+        cpu.write_byte(de, byte);
+        cpu.hl = cpu.hl.wrapping_add_signed(step);
+        cpu.de = cpu.de.wrapping_add_signed(step);
+        cpu.bc = cpu.bc.wrapping_sub(1);
+        let mut flags = cpu.f() & (FLAG_S | FLAG_Z | FLAG_C | FLAG_UNDOC);
+        if cpu.bc != 0 {
+            flags |= FLAG_PV;
+        }
+        cpu.set_f(flags);
+        if repeat && cpu.bc != 0 {
+            cpu.pc = cpu.pc.wrapping_sub(2);
+            21
+        } else {
+            16
+        }
+    }
+
+    fn block_cp(cpu: &mut Z80, step: i16, repeat: bool) -> u32 {
+        let value = cpu.read_byte(cpu.hl);
+        let a = cpu.a();
+        let result = a.wrapping_sub(value);
+        cpu.hl = cpu.hl.wrapping_add_signed(step);
+        cpu.bc = cpu.bc.wrapping_sub(1);
+        let mut flags = cpu.f() & (FLAG_C | FLAG_UNDOC);
+        if (result & 0x80) != 0 {
+            flags |= FLAG_S;
+        }
+        if result == 0 {
+            flags |= FLAG_Z;
+        }
+        if (a & 0x0F) < (value & 0x0F) {
+            flags |= FLAG_H;
+        }
+        if cpu.bc != 0 {
+            flags |= FLAG_PV;
+        }
+        flags |= FLAG_N;
+        cpu.set_f(flags);
+        if repeat && cpu.bc != 0 && (flags & FLAG_Z) == 0 {
+            cpu.pc = cpu.pc.wrapping_sub(2);
+            21
+        } else {
+            16
+        }
+    }
+
+    fn block_in(cpu: &mut Z80, step: i16, repeat: bool) -> u32 {
+        let port = cpu.bc;
+        let value = cpu.read_port(port);
+        let hl = cpu.hl;
+        cpu.write_byte(hl, value);
+        let b = cpu.reg(0).wrapping_sub(1);
+        cpu.set_reg(0, b);
+        cpu.hl = cpu.hl.wrapping_add_signed(step);
+        block_io_flags(cpu, b);
+        if repeat && b != 0 {
+            cpu.pc = cpu.pc.wrapping_sub(2);
+            21
+        } else {
+            16
+        }
+    }
+
+    fn block_out(cpu: &mut Z80, step: i16, repeat: bool) -> u32 {
+        let hl = cpu.hl;
+        let value = cpu.read_byte(hl);
+        let b = cpu.reg(0).wrapping_sub(1);
+        cpu.set_reg(0, b);
+        let port = cpu.bc;
+        cpu.write_port(port, value);
+        cpu.hl = cpu.hl.wrapping_add_signed(step);
+        block_io_flags(cpu, b);
+        if repeat && b != 0 {
+            cpu.pc = cpu.pc.wrapping_sub(2);
+            21
+        } else {
+            16
+        }
+    }
+
+    fn block_io_flags(cpu: &mut Z80, b: u8) {
+        let mut flags = cpu.f() & (FLAG_S | FLAG_H | FLAG_PV | FLAG_C | FLAG_UNDOC);
+        if b == 0 {
+            flags |= FLAG_Z;
+        }
+        cpu.set_f(flags | FLAG_N);
+    }
+
     const fn table() -> [Handler; 256] {
         let mut handlers = [primary_stub as Handler; 256];
         handlers[0x00] = nop;
@@ -954,6 +1278,7 @@ mod dispatch {
             slot += 1;
         }
         handlers[0xCB] = cb;
+        handlers[0xED] = ed;
         handlers
     }
 
@@ -963,7 +1288,7 @@ mod dispatch {
 #[cfg(test)]
 mod tests {
     use super::Z80;
-    use crate::{Bus, Cpu, Device};
+    use crate::{Bus, Cpu, Device, PortDevice};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
@@ -1311,6 +1636,8 @@ mod tests {
                 dispatch::alu_a
             } else if opcode == 0xCB {
                 dispatch::cb
+            } else if opcode == 0xED {
+                dispatch::ed
             } else if dispatch::is_control(opcode as u8) {
                 dispatch::control
             } else {
@@ -2282,5 +2609,608 @@ mod tests {
         });
         assert_eq!(bus.borrow_mut().read(0x0200), 0x00);
         assert_eq!(value(&cpu, "F"), 0xFF);
+    }
+
+    type PortReads = Rc<RefCell<Vec<u16>>>;
+    type PortWrites = Rc<RefCell<Vec<(u16, u8)>>>;
+
+    struct LoggedPort {
+        value: u8,
+        reads: PortReads,
+        writes: PortWrites,
+    }
+
+    impl PortDevice for LoggedPort {
+        fn read_port(&mut self, address: u16) -> u8 {
+            self.reads.borrow_mut().push(address);
+            self.value
+        }
+
+        fn write_port(&mut self, address: u16, value: u8) {
+            self.writes.borrow_mut().push((address, value));
+        }
+    }
+
+    fn attach_logged_port(bus: &Rc<RefCell<Bus>>, value: u8) -> (PortReads, PortWrites) {
+        let reads = Rc::new(RefCell::new(Vec::new()));
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        bus.borrow_mut()
+            .attach_port(
+                0,
+                0,
+                false,
+                LoggedPort {
+                    value,
+                    reads: Rc::clone(&reads),
+                    writes: Rc::clone(&writes),
+                },
+            )
+            .unwrap();
+        (reads, writes)
+    }
+
+    fn run_ed(
+        second: u8,
+        tail: &[u8],
+        prepare: impl FnOnce(&mut Z80),
+    ) -> (Z80, Rc<RefCell<Bus>>, u32) {
+        let mut bytes = vec![0xED, second];
+        bytes.extend_from_slice(tail);
+        step_bytes(&bytes, prepare)
+    }
+
+    fn plant_port(cpu: &mut Z80, value: u8, reads: PortReads, writes: PortWrites) {
+        cpu.bus()
+            .borrow_mut()
+            .attach_port(
+                0,
+                0,
+                false,
+                LoggedPort {
+                    value,
+                    reads,
+                    writes,
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn ed_in_and_out_use_bc() {
+        let reads = Rc::new(RefCell::new(Vec::new()));
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        let (cpu, _, cycles) = run_ed(0x40, &[], {
+            let reads = Rc::clone(&reads);
+            let writes = Rc::clone(&writes);
+            move |cpu| {
+                cpu.bc = 0x1234;
+                cpu.af = 0x0029;
+                plant_port(cpu, 0x80, reads, writes);
+            }
+        });
+        assert_eq!(cycles, 12);
+        assert_eq!(cpu.bc, 0x8034);
+        assert_eq!(value(&cpu, "F"), 0xA9);
+        assert_eq!(cpu.pc, 2);
+        assert_eq!(value(&cpu, "R"), 2);
+        assert_eq!(reads.borrow().as_slice(), &[0x1234]);
+
+        let reads = Rc::new(RefCell::new(Vec::new()));
+        let (cpu, _, cycles) = run_ed(0x48, &[], {
+            let reads = Rc::clone(&reads);
+            move |cpu| {
+                cpu.bc = 0x0007;
+                plant_port(cpu, 0x00, reads, Rc::new(RefCell::new(Vec::new())));
+            }
+        });
+        assert_eq!(cycles, 12);
+        assert_eq!(cpu.bc, 0x0000);
+        assert_eq!(value(&cpu, "F"), 0x44);
+        assert_eq!(reads.borrow().as_slice(), &[0x0007]);
+
+        for (opcode, plant) in [(0x50u8, 0u8), (0x58, 1), (0x60, 2), (0x68, 3), (0x78, 4)] {
+            let (cpu, _, _) = run_ed(opcode, &[], |cpu| {
+                cpu.bc = 0x0010;
+                attach_logged_port(&cpu.bus(), 0x11);
+            });
+            let got = match plant {
+                0 => cpu.de >> 8,
+                1 => u16::from(cpu.de as u8),
+                2 => cpu.hl >> 8,
+                3 => u16::from(cpu.hl as u8),
+                _ => value(&cpu, "A"),
+            };
+            assert_eq!(got, 0x11, "{opcode:#04x}");
+            assert_eq!(cpu.bc, 0x0010, "{opcode:#04x}");
+        }
+
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        let (cpu, _, cycles) = run_ed(0x41, &[], {
+            let writes = Rc::clone(&writes);
+            move |cpu| {
+                cpu.bc = 0x1122;
+                cpu.af = 0x00FF;
+                plant_port(cpu, 0, Rc::new(RefCell::new(Vec::new())), writes);
+            }
+        });
+        assert_eq!(cycles, 12);
+        assert_eq!(value(&cpu, "F"), 0xFF);
+        assert_eq!(writes.borrow().as_slice(), &[(0x1122, 0x11)]);
+
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        let (_, _, _) = run_ed(0x49, &[], {
+            let writes = Rc::clone(&writes);
+            move |cpu| {
+                cpu.bc = 0x1122;
+                plant_port(cpu, 0, Rc::new(RefCell::new(Vec::new())), writes);
+            }
+        });
+        assert_eq!(writes.borrow().as_slice(), &[(0x1122, 0x22)]);
+
+        for (opcode, plant, expected) in [
+            (0x51u8, 0u8, 0x33u8),
+            (0x59, 1, 0x44),
+            (0x61, 2, 0x55),
+            (0x69, 3, 0x66),
+            (0x79, 4, 0x77),
+        ] {
+            let writes = Rc::new(RefCell::new(Vec::new()));
+            let (_, _, _) = run_ed(opcode, &[], {
+                let writes = Rc::clone(&writes);
+                move |cpu| {
+                    cpu.bc = 0x0008;
+                    match plant {
+                        0 => cpu.de = 0x3300,
+                        1 => cpu.de = 0x0044,
+                        2 => cpu.hl = 0x5500,
+                        3 => cpu.hl = 0x0066,
+                        _ => cpu.af = 0x7700,
+                    }
+                    plant_port(cpu, 0, Rc::new(RefCell::new(Vec::new())), writes);
+                }
+            });
+            assert_eq!(
+                writes.borrow().as_slice(),
+                &[(0x0008, expected)],
+                "{opcode:#04x}"
+            );
+        }
+    }
+
+    #[test]
+    fn ed_adc_and_sbc_hl_set_sixteen_bit_flags() {
+        let (cpu, _, cycles) = run_ed(0x4A, &[], |cpu| {
+            cpu.hl = 0x0FFF;
+            cpu.bc = 0x0001;
+            cpu.af = 0x0028;
+        });
+        assert_eq!(cycles, 15);
+        assert_eq!(cpu.hl, 0x1000);
+        assert_eq!(value(&cpu, "F"), 0x38);
+
+        let (cpu, _, _) = run_ed(0x4A, &[], |cpu| {
+            cpu.hl = 0xFFFF;
+            cpu.bc = 0x0000;
+            cpu.af = 0x0001;
+        });
+        assert_eq!(cpu.hl, 0x0000);
+        assert_eq!(value(&cpu, "F"), 0x51);
+
+        let (cpu, _, _) = run_ed(0x6A, &[], |cpu| {
+            cpu.hl = 0x8000;
+        });
+        assert_eq!(cpu.hl, 0x0000);
+        assert_eq!(value(&cpu, "F"), 0x45);
+
+        let (cpu, _, _) = run_ed(0x42, &[], |cpu| {
+            cpu.hl = 0x0000;
+            cpu.bc = 0x0001;
+        });
+        assert_eq!(cpu.hl, 0xFFFF);
+        assert_eq!(value(&cpu, "F"), 0x93);
+
+        let (cpu, _, _) = run_ed(0x62, &[], |cpu| {
+            cpu.hl = 0x1234;
+        });
+        assert_eq!(cpu.hl, 0x0000);
+        assert_eq!(value(&cpu, "F"), 0x42);
+
+        let (cpu, _, _) = run_ed(0x52, &[], |cpu| {
+            cpu.hl = 0x1000;
+            cpu.de = 0x0001;
+            cpu.af = 0x0028;
+        });
+        assert_eq!(cpu.hl, 0x0FFF);
+        assert_eq!(value(&cpu, "F"), 0x3A);
+
+        let (cpu, _, _) = run_ed(0x7A, &[], |cpu| {
+            cpu.hl = 0x0001;
+            cpu.sp = 0x0001;
+            cpu.af = 0x0001;
+        });
+        assert_eq!(cpu.hl, 0x0003);
+        assert_eq!(value(&cpu, "F"), 0x00);
+
+        let (cpu, _, _) = run_ed(0x72, &[], |cpu| {
+            cpu.hl = 0x0001;
+            cpu.sp = 0x0001;
+        });
+        assert_eq!(cpu.hl, 0x0000);
+        assert_eq!(value(&cpu, "F"), 0x42);
+    }
+
+    #[test]
+    fn ed_63_and_ed_6b_use_the_ed_timing() {
+        let (cpu, bus, cycles) = run_ed(0x63, &[0x00, 0x01], |cpu| cpu.hl = 0xBEEF);
+        assert_eq!(cycles, 20);
+        assert_eq!(cpu.pc, 4);
+        assert_eq!(value(&cpu, "R"), 2);
+        assert_eq!(cpu.hl, 0xBEEF);
+        assert_eq!(bus.borrow_mut().read(0x0100), 0xEF);
+        assert_eq!(bus.borrow_mut().read(0x0101), 0xBE);
+
+        let (cpu, _, cycles) = run_ed(0x6B, &[0x00, 0x01], |cpu| {
+            cpu.write_byte(0x0100, 0x34);
+            cpu.write_byte(0x0101, 0x12);
+        });
+        assert_eq!(cycles, 20);
+        assert_eq!(cpu.hl, 0x1234);
+
+        let (cpu, bus, _) = run_ed(0x43, &[0x10, 0x01], |cpu| cpu.bc = 0x1122);
+        assert_eq!(bus.borrow_mut().read(0x0110), 0x22);
+        assert_eq!(bus.borrow_mut().read(0x0111), 0x11);
+        assert_eq!(cpu.bc, 0x1122);
+
+        let (cpu, bus, _) = run_ed(0x73, &[0x20, 0x01], |cpu| cpu.sp = 0x3344);
+        assert_eq!(bus.borrow_mut().read(0x0120), 0x44);
+        assert_eq!(bus.borrow_mut().read(0x0121), 0x33);
+        assert_eq!(cpu.sp, 0x3344);
+
+        let (cpu, _, _) = run_ed(0x4B, &[0x00, 0x01], |cpu| {
+            cpu.write_byte(0x0100, 0x78);
+            cpu.write_byte(0x0101, 0x56);
+        });
+        assert_eq!(cpu.bc, 0x5678);
+
+        let (cpu, _, _) = run_ed(0x5B, &[0x00, 0x01], |cpu| {
+            cpu.write_byte(0x0100, 0x02);
+            cpu.write_byte(0x0101, 0x01);
+        });
+        assert_eq!(cpu.de, 0x0102);
+
+        let (cpu, _, _) = run_ed(0x7B, &[0x00, 0x01], |cpu| {
+            cpu.write_byte(0x0100, 0xFE);
+            cpu.write_byte(0x0101, 0x02);
+        });
+        assert_eq!(cpu.sp, 0x02FE);
+    }
+
+    #[test]
+    fn ed_neg_returns_im_and_interrupt_registers() {
+        let (cpu, _, cycles) = run_ed(0x44, &[], |cpu| {
+            cpu.af = 0x0128;
+        });
+        assert_eq!(cycles, 8);
+        assert_eq!(value(&cpu, "A"), 0xFF);
+        assert_eq!(value(&cpu, "F"), 0xBB);
+
+        let (cpu, _, _) = run_ed(0x44, &[], |cpu| cpu.af = 0x8000);
+        assert_eq!(value(&cpu, "A"), 0x80);
+        assert_eq!(value(&cpu, "F"), 0x87);
+
+        let (cpu, _, cycles) = run_ed(0x45, &[], |cpu| {
+            cpu.sp = 0x0100;
+            cpu.iff1 = false;
+            cpu.iff2 = true;
+            cpu.write_byte(0x0100, 0x34);
+            cpu.write_byte(0x0101, 0x12);
+        });
+        assert_eq!(cycles, 14);
+        assert_eq!(cpu.pc, 0x1234);
+        assert_eq!(cpu.sp, 0x0102);
+        assert!(cpu.iff1);
+        assert!(cpu.iff2);
+
+        let (cpu, _, _) = run_ed(0x4D, &[], |cpu| {
+            cpu.sp = 0x0100;
+            cpu.iff1 = true;
+            cpu.iff2 = false;
+            cpu.write_byte(0x0100, 0x00);
+            cpu.write_byte(0x0101, 0x02);
+        });
+        assert_eq!(cpu.pc, 0x0200);
+        assert!(!cpu.iff1);
+
+        for (opcode, im) in [(0x46u8, 0u8), (0x56, 1), (0x5E, 2)] {
+            let (cpu, _, cycles) = run_ed(opcode, &[], |_| {});
+            assert_eq!(cycles, 8, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "IM"), u16::from(im), "{opcode:#04x}");
+        }
+
+        let (cpu, _, cycles) = run_ed(0x47, &[], |cpu| {
+            cpu.af = 0x3CFF;
+        });
+        assert_eq!(cycles, 9);
+        assert_eq!(value(&cpu, "I"), 0x3C);
+        assert_eq!(value(&cpu, "R"), 2);
+        assert_eq!(value(&cpu, "F"), 0xFF);
+
+        let (cpu, _, _) = run_ed(0x4F, &[], |cpu| cpu.af = 0x8000);
+        assert_eq!(value(&cpu, "R"), 0x80);
+
+        let (cpu, _, cycles) = run_ed(0x57, &[], |cpu| {
+            cpu.i = 0x80;
+            cpu.iff2 = true;
+            cpu.af = 0x0029;
+        });
+        assert_eq!(cycles, 9);
+        assert_eq!(value(&cpu, "A"), 0x80);
+        assert_eq!(value(&cpu, "F"), 0xAD);
+
+        let (cpu, _, _) = run_ed(0x5F, &[], |cpu| {
+            cpu.r = 0x7E;
+            cpu.iff2 = true;
+        });
+        assert_eq!(value(&cpu, "A"), 0x00);
+        assert_eq!(value(&cpu, "F"), 0x44);
+        assert_eq!(value(&cpu, "R"), 0x00);
+    }
+
+    #[test]
+    fn rld_and_rrd_rotate_the_low_nibble() {
+        let (cpu, bus, cycles) = run_ed(0x6F, &[], |cpu| {
+            cpu.hl = 0x0200;
+            cpu.af = 0x1201;
+            cpu.write_byte(0x0200, 0x34);
+        });
+        assert_eq!(cycles, 18);
+        assert_eq!(value(&cpu, "A"), 0x13);
+        assert_eq!(bus.borrow_mut().read(0x0200), 0x42);
+        assert_eq!(value(&cpu, "F"), 0x01);
+
+        let (cpu, bus, _) = run_ed(0x67, &[], |cpu| {
+            cpu.hl = 0x0200;
+            cpu.af = 0x1201;
+            cpu.write_byte(0x0200, 0x34);
+        });
+        assert_eq!(value(&cpu, "A"), 0x14);
+        assert_eq!(bus.borrow_mut().read(0x0200), 0x23);
+        assert_eq!(value(&cpu, "F"), 0x05);
+    }
+
+    #[test]
+    fn block_transfer_and_compare_repeat_until_done() {
+        let (cpu, bus, cycles) = run_ed(0xA0, &[], |cpu| {
+            cpu.hl = 0x0200;
+            cpu.de = 0x0210;
+            cpu.bc = 0x0002;
+            cpu.af = 0x00FF;
+            cpu.write_byte(0x0200, 0x5A);
+        });
+        assert_eq!(cycles, 16);
+        assert_eq!(cpu.pc, 2);
+        assert_eq!(bus.borrow_mut().read(0x0210), 0x5A);
+        assert_eq!(cpu.hl, 0x0201);
+        assert_eq!(cpu.de, 0x0211);
+        assert_eq!(cpu.bc, 0x0001);
+        assert_eq!(value(&cpu, "F"), 0xED);
+
+        let (cpu, _, cycles) = run_ed(0xB0, &[], |cpu| {
+            cpu.hl = 0x0200;
+            cpu.de = 0x0210;
+            cpu.bc = 0x0002;
+            cpu.af = 0x00FF;
+            cpu.write_byte(0x0200, 0x5A);
+        });
+        assert_eq!(cycles, 21);
+        assert_eq!(cpu.pc, 0);
+        assert_eq!(cpu.bc, 0x0001);
+        assert_eq!(value(&cpu, "F"), 0xED);
+
+        let (cpu, _, cycles) = run_ed(0xB0, &[], |cpu| {
+            cpu.hl = 0x0200;
+            cpu.de = 0x0210;
+            cpu.bc = 0x0001;
+            cpu.af = 0x00FF;
+        });
+        assert_eq!(cycles, 16);
+        assert_eq!(cpu.pc, 2);
+        assert_eq!(cpu.bc, 0x0000);
+        assert_eq!(value(&cpu, "F"), 0xE9);
+
+        let (cpu, bus, _) = run_ed(0xA8, &[], |cpu| {
+            cpu.hl = 0x0201;
+            cpu.de = 0x0211;
+            cpu.bc = 0x0001;
+            cpu.write_byte(0x0201, 0x5A);
+        });
+        assert_eq!(cpu.hl, 0x0200);
+        assert_eq!(cpu.de, 0x0210);
+        assert_eq!(bus.borrow_mut().read(0x0211), 0x5A);
+        assert_eq!(value(&cpu, "F"), 0x00);
+
+        let (cpu, _, cycles) = run_ed(0xA1, &[], |cpu| {
+            cpu.hl = 0x0200;
+            cpu.bc = 0x0002;
+            cpu.af = 0x1029;
+            cpu.write_byte(0x0200, 0x01);
+        });
+        assert_eq!(cycles, 16);
+        assert_eq!(value(&cpu, "A"), 0x10);
+        assert_eq!(cpu.hl, 0x0201);
+        assert_eq!(cpu.bc, 0x0001);
+        assert_eq!(value(&cpu, "F"), 0x3F);
+
+        let (cpu, _, cycles) = run_ed(0xB1, &[], |cpu| {
+            cpu.hl = 0x0200;
+            cpu.bc = 0x0003;
+            cpu.af = 0x2200;
+            cpu.write_byte(0x0200, 0x22);
+        });
+        assert_eq!(cycles, 16);
+        assert_eq!(cpu.pc, 2);
+        assert_eq!(cpu.bc, 0x0002);
+        assert_eq!(value(&cpu, "F"), 0x46);
+
+        let (cpu, _, cycles) = run_ed(0xB1, &[], |cpu| {
+            cpu.hl = 0x0200;
+            cpu.bc = 0x0002;
+            cpu.af = 0x0100;
+            cpu.write_byte(0x0200, 0x02);
+        });
+        assert_eq!(cycles, 21);
+        assert_eq!(cpu.pc, 0);
+        assert_eq!(cpu.bc, 0x0001);
+        assert_eq!(value(&cpu, "F"), 0x96);
+
+        let (cpu, _, _) = run_ed(0xA9, &[], |cpu| {
+            cpu.hl = 0x0201;
+            cpu.bc = 0x0001;
+            cpu.af = 0x2200;
+            cpu.write_byte(0x0201, 0x22);
+        });
+        assert_eq!(cpu.hl, 0x0200);
+        assert_eq!(value(&cpu, "F"), 0x42);
+    }
+
+    #[test]
+    fn block_io_decrements_b_and_repeats_while_b_remains() {
+        let reads = Rc::new(RefCell::new(Vec::new()));
+        let (cpu, bus, cycles) = run_ed(0xA2, &[], {
+            let reads = Rc::clone(&reads);
+            move |cpu| {
+                cpu.bc = 0x0230;
+                cpu.hl = 0x0200;
+                cpu.af = 0x00FF;
+                plant_port(cpu, 0x77, reads, Rc::new(RefCell::new(Vec::new())));
+            }
+        });
+        assert_eq!(cycles, 16);
+        assert_eq!(bus.borrow_mut().read(0x0200), 0x77);
+        assert_eq!(cpu.bc, 0x0130);
+        assert_eq!(cpu.hl, 0x0201);
+        assert_eq!(value(&cpu, "F"), 0xBF);
+        assert_eq!(reads.borrow().as_slice(), &[0x0230]);
+
+        let (cpu, _, cycles) = run_ed(0xB2, &[], |cpu| {
+            cpu.bc = 0x0130;
+            cpu.hl = 0x0200;
+            attach_logged_port(&cpu.bus(), 0x01);
+        });
+        assert_eq!(cycles, 16);
+        assert_eq!(cpu.pc, 2);
+        assert_eq!(cpu.bc, 0x0030);
+        assert_eq!(value(&cpu, "F"), 0x42);
+
+        let (cpu, _, cycles) = run_ed(0xB2, &[], |cpu| {
+            cpu.bc = 0x0230;
+            cpu.hl = 0x0200;
+            attach_logged_port(&cpu.bus(), 0x01);
+        });
+        assert_eq!(cycles, 21);
+        assert_eq!(cpu.pc, 0);
+        assert_eq!(cpu.bc, 0x0130);
+        assert_eq!(value(&cpu, "F"), 0x02);
+
+        let (cpu, bus, _) = run_ed(0xAA, &[], |cpu| {
+            cpu.bc = 0x0230;
+            cpu.hl = 0x0201;
+            attach_logged_port(&cpu.bus(), 0x77);
+        });
+        assert_eq!(cpu.hl, 0x0200);
+        assert_eq!(cpu.bc, 0x0130);
+        assert_eq!(bus.borrow_mut().read(0x0201), 0x77);
+
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        let (cpu, _, cycles) = run_ed(0xA3, &[], {
+            let writes = Rc::clone(&writes);
+            move |cpu| {
+                cpu.bc = 0x0230;
+                cpu.hl = 0x0200;
+                cpu.af = 0x0000;
+                cpu.write_byte(0x0200, 0x55);
+                plant_port(cpu, 0, Rc::new(RefCell::new(Vec::new())), writes);
+            }
+        });
+        assert_eq!(cycles, 16);
+        assert_eq!(cpu.bc, 0x0130);
+        assert_eq!(cpu.hl, 0x0201);
+        assert_eq!(value(&cpu, "F"), 0x02);
+        assert_eq!(writes.borrow().as_slice(), &[(0x0130, 0x55)]);
+
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        let (_, _, _) = run_ed(0xA3, &[], {
+            let writes = Rc::clone(&writes);
+            move |cpu| {
+                cpu.bc = 0x0130;
+                cpu.hl = 0x0200;
+                cpu.write_byte(0x0200, 0x55);
+                plant_port(cpu, 0, Rc::new(RefCell::new(Vec::new())), writes);
+            }
+        });
+        assert_eq!(writes.borrow().as_slice(), &[(0x0030, 0x55)]);
+
+        let (cpu, _, cycles) = run_ed(0xB3, &[], |cpu| {
+            cpu.bc = 0x0230;
+            cpu.hl = 0x0200;
+            cpu.write_byte(0x0200, 0x55);
+            attach_logged_port(&cpu.bus(), 0);
+        });
+        assert_eq!(cycles, 21);
+        assert_eq!(cpu.pc, 0);
+        assert_eq!(cpu.bc, 0x0130);
+
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        let (cpu, _, _) = run_ed(0xAB, &[], {
+            let writes = Rc::clone(&writes);
+            move |cpu| {
+                cpu.bc = 0x0230;
+                cpu.hl = 0x0201;
+                cpu.write_byte(0x0201, 0x55);
+                plant_port(cpu, 0, Rc::new(RefCell::new(Vec::new())), writes);
+            }
+        });
+        assert_eq!(cpu.hl, 0x0200);
+        assert_eq!(writes.borrow().as_slice(), &[(0x0130, 0x55)]);
+    }
+
+    #[test]
+    fn an_unassigned_ed_byte_consumes_both_fetches() {
+        let (cpu, _, cycles) = run_ed(0x00, &[], |_| {});
+        assert_eq!(cycles, 8);
+        assert_eq!(cpu.pc, 2);
+        assert_eq!(value(&cpu, "R"), 2);
+        assert_eq!(cpu.af, 0);
+
+        let (cpu, _, cycles) = run_ed(0x4C, &[], |cpu| cpu.af = 0x0100);
+        assert_eq!(cycles, 8);
+        assert_eq!(cpu.pc, 2);
+        assert_eq!(value(&cpu, "A"), 0x01);
+
+        let reads = Rc::new(RefCell::new(Vec::new()));
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        let (cpu, _, cycles) = run_ed(0x70, &[], {
+            let reads = Rc::clone(&reads);
+            let writes = Rc::clone(&writes);
+            move |cpu| {
+                cpu.bc = 0x0010;
+                cpu.af = 0x1101;
+                plant_port(cpu, 0xFF, reads, writes);
+            }
+        });
+        assert_eq!(cycles, 8);
+        assert_eq!(value(&cpu, "A"), 0x11);
+        assert_eq!(value(&cpu, "F"), 0x01);
+        assert!(reads.borrow().is_empty());
+
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        let (_, _, _) = run_ed(0x71, &[], {
+            let writes = Rc::clone(&writes);
+            move |cpu| {
+                cpu.bc = 0x0010;
+                plant_port(cpu, 0, Rc::new(RefCell::new(Vec::new())), writes);
+            }
+        });
+        assert!(writes.borrow().is_empty());
     }
 }
