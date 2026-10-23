@@ -49,7 +49,7 @@ impl Registry {
 
     /// Presets registered so far.
     pub fn builtin() -> Self {
-        Self::new(vec![crate::presets::z80()])
+        Self::new(vec![crate::presets::z80(), crate::presets::m6502()])
     }
 
     /// The contract whose id is `id`.
@@ -109,10 +109,10 @@ mod tests {
     }
 
     #[test]
-    fn the_builtin_registry_has_z80_and_not_the_other_basic_presets() {
+    fn the_builtin_registry_has_z80_and_m6502_and_not_m6507() {
         let registry = Registry::builtin();
         assert!(registry.lookup("z80").is_some());
-        assert!(registry.lookup("m6502").is_none());
+        assert!(registry.lookup("m6502").is_some());
         assert!(registry.lookup("m6507").is_none());
     }
 
