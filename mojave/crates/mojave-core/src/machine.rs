@@ -104,10 +104,15 @@ impl<C: Cpu> Machine<C> {
     /// Run one instruction, then tick every owned device with that cycle count.
     pub fn step(&mut self) -> u32 {
         let cycles = self.cpu.step();
+        self.tick(cycles);
+        cycles
+    }
+
+    /// Tick every owned device with `cycles`, without running the CPU.
+    pub fn tick(&mut self, cycles: u32) {
         for device in &self.devices {
             device.borrow_mut().tick(cycles);
         }
-        cycles
     }
 
     /// Reset the CPU, then each owned device, in the order they were added.

@@ -5,6 +5,7 @@
 mod args;
 mod clock;
 mod config;
+mod frame;
 mod load;
 mod registry;
 mod session;
@@ -12,6 +13,7 @@ mod session;
 pub use args::run;
 pub use clock::{Clock, DEFAULT_FRAME_HZ};
 pub use config::Roms;
+pub use frame::step_for_frame;
 pub use load::{LoadBin, LoadError, apply_load_bins, apply_load_bins_with, parse_load_bin};
 pub use registry::{AddressRange, Contract, Registry};
 pub use session::run_until_halt;
