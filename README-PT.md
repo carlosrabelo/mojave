@@ -33,6 +33,12 @@ Execute o binário headless `mojave` com `make run`. Os argumentos depois de `--
 make run -- --help
 ```
 
+Execute a janela SDL com `make run-sdl`. Os argumentos depois de `--` são os argumentos do programa.
+
+```bash
+make run-sdl -- --help
+```
+
 ## Estrutura do Projeto
 
 ```
@@ -55,6 +61,7 @@ make fmt                 # Format sources
 make lint                # Run clippy
 make quality             # Format check, clippy, the full suite, and the isolation guard
 make run -- --help       # Run the headless binary
+make run-sdl -- --help   # Run the SDL window
 make install             # Copy the release binary to ~/.local/bin
 make install-system      # Copy the release binary to /usr/local/bin
 make uninstall           # Remove the binary from ~/.local/bin

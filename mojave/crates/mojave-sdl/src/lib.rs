@@ -1,0 +1,123 @@
+//! SDL window for screen `main`.
+//!
+//! `--vsd` draws snow and does not build a machine. `--machine` runs that preset.
+
+mod args;
+mod keys;
+mod present;
+mod upload;
+
+pub use args::run;
+
+#[cfg(test)]
+mod tests {
+    use mojave_cli::{AddressRange, Contract, Registry};
+    use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
+    use mojave_core::{Cpu, Framebuffer, Machine, SharedBus, Video};
+
+    use crate::args::run_session;
+    use crate::present::Limit;
+
+    struct Idle {
+        bus: Option<SharedBus>,
+    }
+
+    impl Cpu for Idle {
+        fn step(&mut self) -> u32 {
+            1
+        }
+
+        fn halted(&self) -> bool {
+            true
+        }
+
+        fn bus_slot(&mut self) -> &mut Option<SharedBus> {
+            &mut self.bus
+        }
+    }
+
+    struct Painter;
+
+    impl Video for Painter {
+        fn refresh(&mut self, _bus: &mojave_core::SharedBus, screen: &mut Framebuffer) {
+            screen.set_pixel(0, 0, 0xFF00_00AA);
+        }
+    }
+
+    fn factory() -> Machine<Box<dyn Cpu>> {
+        let mut machine = Machine::new(Box::new(Idle { bus: None }) as Box<dyn Cpu>);
+        machine.set_video(Painter);
+        machine
+    }
+
+    fn snow_pixels() -> (u32, u32) {
+        let mut screen = Framebuffer::new(DEFAULT_WIDTH, DEFAULT_HEIGHT);
+        screen.fill_snow();
+        (screen.get_pixel(0, 0), screen.get_pixel(1, 0))
+    }
+
+    #[test]
+    fn vsd_scale_1_matches_snow_and_a_machine_frame_uploads_the_painted_pixel() {
+        let (snow_0, snow_1) = snow_pixels();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let (status, shown) = run_session(
+            ["--vsd", "--scale", "1"],
+            &Registry::builtin(),
+            Limit::Frames(1),
+            Some("dummy"),
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(status, 0, "{}", String::from_utf8_lossy(&stderr));
+        let shown = shown.expect("frame");
+        assert_eq!(
+            (shown.client_width, shown.client_height),
+            (u32::from(DEFAULT_WIDTH), u32::from(DEFAULT_HEIGHT))
+        );
+        assert_eq!(shown.first_pixel, snow_0);
+        assert_eq!(shown.pixel_1_0, snow_1);
+
+        let contract = Contract {
+            id: "fixture",
+            guest_cpu_clock_hz: 0,
+            default_load: 0,
+            rom: None::<AddressRange>,
+            ram: None,
+            factory,
+        };
+        let registry = Registry::new(vec![contract]);
+        let (status, shown) = run_session(
+            ["--machine", "fixture", "--scale", "1"],
+            &registry,
+            Limit::Frames(1),
+            Some("dummy"),
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(status, 0, "{}", String::from_utf8_lossy(&stderr));
+        let shown = shown.expect("machine frame");
+        assert_eq!(
+            (shown.client_width, shown.client_height),
+            (u32::from(DEFAULT_WIDTH), u32::from(DEFAULT_HEIGHT))
+        );
+        assert_eq!(shown.first_pixel, 0xFF00_00AA);
+        assert_eq!(shown.pixel_1_0, 0xFF00_0000);
+
+        let (status, shown) = run_session(
+            ["--vsd", "--machine", "nope"],
+            &Registry::builtin(),
+            Limit::Frames(1),
+            Some("dummy"),
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(status, 0, "{}", String::from_utf8_lossy(&stderr));
+        let shown = shown.expect("snow ignores the machine");
+        assert_eq!(
+            (shown.client_width, shown.client_height),
+            (u32::from(DEFAULT_WIDTH) * 2, u32::from(DEFAULT_HEIGHT) * 2)
+        );
+        assert_eq!(shown.first_pixel, snow_0);
+    }
+}

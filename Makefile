@@ -2,9 +2,9 @@ MAKEFLAGS += --no-print-directory
 
 .DEFAULT_GOAL := help
 
-.PHONY: build check clean coverage fmt help install install-system lint quality run test test-all test-changed test-fast uninstall uninstall-system
+.PHONY: build check clean coverage fmt help install install-system lint quality run run-sdl test test-all test-changed test-fast uninstall uninstall-system
 
-ifeq (run,$(firstword $(MAKECMDGOALS)))
+ifneq ($(filter run run-sdl,$(firstword $(MAKECMDGOALS))),)
   RUN_ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
   ifneq ($(RUN_ARGS),)
     $(eval $(RUN_ARGS):;@:)
@@ -23,6 +23,9 @@ build: ## Compile the workspace
 
 run: ## Run the headless binary
 	@./.make/run.sh $(RUN_ARGS)
+
+run-sdl: ## Run the SDL window
+	@./.make/run-sdl.sh $(RUN_ARGS)
 
 install: ## Install the release binary to ~/.local/bin
 	@./.make/install.sh

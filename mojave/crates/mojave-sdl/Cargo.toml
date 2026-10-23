@@ -1,0 +1,16 @@
+[package]
+name = "mojave-sdl"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autobins = false
+description = "SDL window for the Mojave framebuffer."
+
+[[bin]]
+name = "mojave-sdl"
+path = "src/main.rs"
+
+[dependencies]
+mojave-cli = { path = "../mojave-cli" }
+mojave-core = { path = "../mojave-core" }
+sdl2 = "0.37"
