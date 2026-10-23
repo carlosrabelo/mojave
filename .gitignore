@@ -21,7 +21,9 @@ credentials.json
 target/
 
 # Files
-# (none — Cargo.lock stays tracked)
+# Cargo.lock stays tracked.
+# Assembled guest images. The .asm is the source.
+mojave/crates/mojave-core/tests/guests/**/*.bin
 
 # ============================================================================
 # EDITORS
