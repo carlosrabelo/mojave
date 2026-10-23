@@ -1,4 +1,4 @@
-//! Preset contracts. The builtin list is empty until a preset is registered.
+//! Preset contracts. Builtin entries appear as each preset is registered.
 
 use mojave_core::{Cpu, Machine};
 
@@ -47,9 +47,9 @@ impl Registry {
         Self { contracts }
     }
 
-    /// No presets. Every lookup misses.
+    /// Presets registered so far.
     pub fn builtin() -> Self {
-        Self::new(Vec::new())
+        Self::new(vec![crate::presets::z80()])
     }
 
     /// The contract whose id is `id`.
@@ -109,9 +109,9 @@ mod tests {
     }
 
     #[test]
-    fn the_builtin_registry_has_no_preset() {
+    fn the_builtin_registry_has_z80_and_not_the_other_basic_presets() {
         let registry = Registry::builtin();
-        assert!(registry.lookup("z80").is_none());
+        assert!(registry.lookup("z80").is_some());
         assert!(registry.lookup("m6502").is_none());
         assert!(registry.lookup("m6507").is_none());
     }

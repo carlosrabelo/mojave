@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::{
-    Bus, Cpu, Device, Keyboard, Overlap, ScreenRegistry, SharedBus, SharedFramebuffer, Video,
+    Bus, Cpu, Device, Keyboard, Overlap, ScreenRegistry, SharedBus, SharedFramebuffer, Tty, Video,
 };
 
 /// Composite machine. `guest_cpu_clock_hz` defaults to `0`.
@@ -19,6 +19,7 @@ pub struct Machine<C: Cpu> {
     screen: Option<SharedFramebuffer>,
     video: Option<Rc<RefCell<dyn Video>>>,
     keyboard: Option<Rc<RefCell<dyn Keyboard>>>,
+    tty: Option<Tty>,
 }
 
 /// Bus mapping that forwards to the device the machine owns.
@@ -59,6 +60,7 @@ impl<C: Cpu> Machine<C> {
             screen: None,
             video: None,
             keyboard: None,
+            tty: None,
         }
     }
 
@@ -135,6 +137,16 @@ impl<C: Cpu> Machine<C> {
         if let Some(keyboard) = &self.keyboard {
             keyboard.borrow_mut().key_up(key);
         }
+    }
+
+    /// Remember the virtual TTY the host session drains.
+    pub fn set_tty(&mut self, tty: Tty) {
+        self.tty = Some(tty);
+    }
+
+    /// The virtual TTY installed by the preset, when it has one.
+    pub fn tty(&self) -> Option<Tty> {
+        self.tty.clone()
     }
 
     /// Forward a typed character. A machine with no keyboard ignores it.

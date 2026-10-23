@@ -1,8 +1,8 @@
 //! Command line of the `mojave` binary.
 //!
 //! `--help` prints usage and exits 0. Anything else unrecognized prints that
-//! usage on stderr and exits non-zero. No preset is registered, so every
-//! machine id is unknown.
+//! usage on stderr and exits non-zero. An id missing from the registry is an
+//! error.
 
 use std::io::Write;
 
@@ -76,7 +76,7 @@ pub fn run(
     };
     let mut machine = contract.machine();
     machine.set_guest_cpu_clock_hz(contract.guest_cpu_clock_hz);
-    let tty = Tty::new();
+    let tty = machine.tty().unwrap_or_else(Tty::new);
     let stdin = std::io::stdin();
     if let Err(err) = run_loaded(&mut machine, &loads, &tty, 0, &stdin, stdout) {
         let _ = writeln!(stderr, "{err}");
@@ -200,9 +200,9 @@ mod tests {
         assert_eq!(status, 1);
         assert!(stdout.is_empty());
         assert_eq!(stderr, "unknown machine 'nope'\n");
-        let (status, _, stderr) = invoke(&["--machine", "z80"]);
+        let (status, _, stderr) = invoke(&["--machine", "missing"]);
         assert_eq!(status, 1);
-        assert_eq!(stderr, "unknown machine 'z80'\n");
+        assert_eq!(stderr, "unknown machine 'missing'\n");
         let (status, _, stderr) = invoke(&[] as &[&str]);
         assert_eq!(status, 1);
         assert_eq!(stderr, "machine is required\n");

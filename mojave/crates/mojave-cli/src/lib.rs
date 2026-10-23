@@ -7,6 +7,7 @@ mod clock;
 mod config;
 mod frame;
 mod load;
+mod presets;
 mod registry;
 mod session;
 

@@ -194,8 +194,8 @@ mod tests {
         let (status, _, stderr) = invoke(&[] as &[&str]);
         assert_eq!(status, 1);
         assert_eq!(stderr, USAGE);
-        let (status, _, stderr) = invoke(&["--machine", "z80"]);
+        let (status, _, stderr) = invoke(&["--machine", "missing"]);
         assert_eq!(status, 1);
-        assert_eq!(stderr, "unknown machine 'z80'\n");
+        assert_eq!(stderr, "unknown machine 'missing'\n");
     }
 }
