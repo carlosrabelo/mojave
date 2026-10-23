@@ -102,6 +102,16 @@ impl Bus {
         }
     }
 
+    /// Install `bytes` into the device that contains `address`.
+    ///
+    /// The device sees `address - start`. Bytes past that device are dropped.
+    /// An unmapped `address` changes nothing.
+    pub fn load(&mut self, address: u16, bytes: &[u8]) {
+        if let Some((index, offset)) = self.locate(address) {
+            self.memory[index].device.load(offset, bytes);
+        }
+    }
+
     /// Pointers for the 1 KiB page that starts at `page_start`.
     ///
     /// The page is cached when one mapping covers that byte and the last byte

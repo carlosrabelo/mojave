@@ -14,6 +14,10 @@ impl Device for Box<dyn Device> {
         (**self).write(address, value)
     }
 
+    fn load(&mut self, offset: u16, bytes: &[u8]) {
+        (**self).load(offset, bytes);
+    }
+
     fn reset(&mut self) {
         (**self).reset();
     }

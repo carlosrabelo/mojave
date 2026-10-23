@@ -47,6 +47,10 @@ impl Device for Memory {
         }
     }
 
+    fn load(&mut self, offset: u16, bytes: &[u8]) {
+        Memory::load(self, usize::from(offset), bytes);
+    }
+
     fn direct_pointer(&mut self, offset: usize) -> *mut u8 {
         if offset < self.data.len() {
             self.data.as_mut_ptr().wrapping_add(offset)

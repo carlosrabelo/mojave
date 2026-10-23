@@ -1,0 +1,9 @@
+[package]
+name = "mojave-cli"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Headless loader and session for the Mojave emulator."
+
+[dependencies]
+mojave-core = { path = "../mojave-core" }

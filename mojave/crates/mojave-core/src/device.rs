@@ -10,6 +10,9 @@ pub trait Device {
     /// Write one byte at a device-local address.
     fn write(&mut self, address: u16, value: u8);
 
+    /// Install host bytes at a device-local offset. The default changes nothing.
+    fn load(&mut self, _offset: u16, _bytes: &[u8]) {}
+
     /// Restore the device to its power-on state. The default changes nothing.
     fn reset(&mut self) {}
 

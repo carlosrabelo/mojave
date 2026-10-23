@@ -28,6 +28,10 @@ impl Device for Mapped {
         self.0.borrow_mut().write(address, value);
     }
 
+    fn load(&mut self, offset: u16, bytes: &[u8]) {
+        self.0.borrow_mut().load(offset, bytes);
+    }
+
     fn direct_pointer(&mut self, offset: usize) -> *mut u8 {
         self.0.borrow_mut().direct_pointer(offset)
     }
@@ -372,5 +376,24 @@ mod tests {
         assert_eq!(machine.bus().borrow_mut().read(0x0000), 0x11);
         assert_eq!(machine.bus().borrow_mut().read(0x0010), 0xFF);
         assert_eq!(*log.borrow(), vec![Mark::Tick("kept", 4)]);
+    }
+
+    #[test]
+    fn load_writes_owned_read_only_memory_and_drops_the_tail() {
+        let mut machine = Machine::new(Writer { bus: None });
+        machine
+            .attach_device(0x8000, 0x8004, Memory::new(4, true))
+            .unwrap();
+        let bus = machine.bus();
+        bus.borrow_mut().load(0x8001, &[0x10, 0x20, 0x30, 0x40]);
+        bus.borrow_mut().load(0x9000, &[0xFF]);
+        bus.borrow_mut().write(0x8001, 0xEE);
+        let mut bus = bus.borrow_mut();
+        assert_eq!(bus.read(0x8000), 0);
+        assert_eq!(bus.read(0x8001), 0x10);
+        assert_eq!(bus.read(0x8002), 0x20);
+        assert_eq!(bus.read(0x8003), 0x30);
+        assert_eq!(bus.read(0x8004), 0xFF);
+        assert_eq!(bus.read(0x9000), 0xFF);
     }
 }
