@@ -27,7 +27,7 @@ pub use m6507::M6507;
 pub use machine::Machine;
 pub use memory::Memory;
 pub use port::PortDevice;
-pub use screen::{ScreenRegistry, SharedFramebuffer};
+pub use screen::{ScreenRegistry, SharedFramebuffer, Video};
 pub use tty::Tty;
 pub use z80::Z80;
 

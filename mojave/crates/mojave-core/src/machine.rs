@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::{Bus, Cpu, Device, Overlap, ScreenRegistry, SharedBus, SharedFramebuffer};
+use crate::{Bus, Cpu, Device, Overlap, ScreenRegistry, SharedBus, SharedFramebuffer, Video};
 
 /// Composite machine. `guest_cpu_clock_hz` defaults to `0`.
 pub struct Machine<C: Cpu> {
@@ -15,6 +15,7 @@ pub struct Machine<C: Cpu> {
     devices: Vec<Rc<RefCell<dyn Device>>>,
     guest_cpu_clock_hz: u32,
     screen: Option<SharedFramebuffer>,
+    video: Option<Rc<RefCell<dyn Video>>>,
 }
 
 /// Bus mapping that forwards to the device the machine owns.
@@ -53,6 +54,7 @@ impl<C: Cpu> Machine<C> {
             devices: Vec::new(),
             guest_cpu_clock_hz: 0,
             screen: None,
+            video: None,
         }
     }
 
@@ -94,6 +96,22 @@ impl<C: Cpu> Machine<C> {
         let screen = registry.request(id, width, height);
         self.screen = Some(Rc::clone(&screen));
         Some(screen)
+    }
+
+    /// Remember `video` as the device `refresh` asks to redraw.
+    pub fn set_video(&mut self, video: impl Video + 'static) {
+        self.video = Some(Rc::new(RefCell::new(video)));
+    }
+
+    /// Ask the video device to redraw into the screen.
+    ///
+    /// A machine with no video device or no screen returns without drawing.
+    pub fn refresh(&mut self) {
+        let (Some(video), Some(screen)) = (self.video.clone(), self.screen.clone()) else {
+            return;
+        };
+        let bus = Rc::clone(&self.bus);
+        video.borrow_mut().refresh(&bus, &mut screen.borrow_mut());
     }
 
     /// Stored guest clock in hertz. `0` means the host must not pace.

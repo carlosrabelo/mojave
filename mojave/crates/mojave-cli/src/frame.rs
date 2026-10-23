@@ -2,7 +2,7 @@
 //!
 //! `step_for_frame` runs instructions until the frame budget is spent or the
 //! caller asks to stop. A halted CPU still ticks devices for the cycles that
-//! remain. Pacing runs once, after the frame.
+//! remain. `refresh` runs once after those steps, then pacing runs once.
 
 use mojave_core::{Cpu, Machine};
 
@@ -12,7 +12,8 @@ use crate::Clock;
 ///
 /// Returns the guest cycles accounted for this frame. `stop` ends the frame
 /// before the next instruction. A halted CPU does not end it: the remaining
-/// cycles go to `tick` on the owned devices.
+/// cycles go to `tick` on the owned devices. After the steps, `refresh` runs
+/// once, including when the CPU is halted.
 pub fn step_for_frame<C: Cpu>(
     machine: &mut Machine<C>,
     clock: &mut Clock,
@@ -33,6 +34,7 @@ pub fn step_for_frame<C: Cpu>(
         }
         spent = spent.saturating_add(machine.step());
     }
+    machine.refresh();
     clock.pace(spent);
     spent
 }
@@ -123,6 +125,43 @@ mod tests {
         let spent = step_for_frame(&mut machine, &mut clock, 1_000_000_000, || true);
         assert_eq!(spent, 0);
         assert!(ticks.borrow().is_empty());
+    }
+
+    struct Painter {
+        calls: Rc<RefCell<u32>>,
+    }
+
+    impl mojave_core::Video for Painter {
+        fn refresh(&mut self, _bus: &SharedBus, screen: &mut mojave_core::Framebuffer) {
+            *self.calls.borrow_mut() += 1;
+            screen.set_pixel(0, 0, 0xFF00_00AA);
+        }
+    }
+
+    #[test]
+    fn a_halted_frame_refreshes_once_and_the_video_device_can_change_a_pixel() {
+        let (mut halted, _ticks) = machine(0, 4);
+        let mut registry = mojave_core::ScreenRegistry::new();
+        halted.request_screen(&mut registry, Some("main"), 8, 8);
+        let calls = Rc::new(RefCell::new(0));
+        halted.set_video(Painter {
+            calls: Rc::clone(&calls),
+        });
+        let mut clock = Clock::new(1_000_000_000);
+        let spent = step_for_frame(&mut halted, &mut clock, 1_000_000_000, || false);
+        assert_eq!(spent, 1);
+        assert_eq!(*calls.borrow(), 1);
+        assert_eq!(
+            halted.screen().unwrap().borrow().get_pixel(0, 0),
+            0xFF00_00AA
+        );
+
+        let (mut bare, _) = machine(0, 4);
+        bare.refresh();
+        let mut registry = mojave_core::ScreenRegistry::new();
+        bare.request_screen(&mut registry, Some("main"), 4, 4);
+        bare.refresh();
+        assert_eq!(bare.screen().unwrap().borrow().get_pixel(0, 0), 0xFF00_0000);
     }
 
     #[test]

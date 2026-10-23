@@ -9,6 +9,12 @@ use crate::Framebuffer;
 /// Framebuffer shared by every machine that requested the same id.
 pub type SharedFramebuffer = Rc<RefCell<Framebuffer>>;
 
+/// Draws guest VRAM into a framebuffer. `refresh` is the whole redraw.
+pub trait Video {
+    /// Redraw from `bus` into `screen`.
+    fn refresh(&mut self, bus: &crate::SharedBus, screen: &mut Framebuffer);
+}
+
 /// Maps a screen id to one framebuffer. The first request chooses the size.
 #[derive(Debug, Default)]
 pub struct ScreenRegistry {
