@@ -1,0 +1,363 @@
+//! Qt shell for screen `main`.
+//!
+//! The window opens on snow. A registry id replaces that snow with the machine.
+
+use std::io::Write;
+
+use mojave_cli::{Clock, Contract, DEFAULT_FRAME_HZ, Registry, step_for_frame};
+use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
+use mojave_core::{Cpu, Machine, ScreenRegistry, SharedFramebuffer};
+
+#[allow(dead_code)]
+#[cxx::bridge(namespace = "mojave_qt")]
+mod ffi {
+    extern "Rust" {
+        type Host;
+
+        fn width(self: &Host) -> u32;
+        fn height(self: &Host) -> u32;
+        fn pixels(self: &Host) -> Vec<u8>;
+        fn machine_ids(self: &Host) -> Vec<String>;
+        fn running(self: &Host) -> bool;
+        fn key_down(self: &mut Host, key: u16);
+        fn key_up(self: &mut Host, key: u16);
+        fn typed_char(self: &mut Host, ch: u32);
+        fn start_machine(self: &mut Host, id: &str) -> bool;
+        fn frame(self: &mut Host);
+    }
+
+    unsafe extern "C++" {
+        include!("shell.h");
+
+        type Shell;
+
+        fn open_shell(host: Box<Host>, offscreen: bool) -> UniquePtr<Shell>;
+        fn present(self: Pin<&mut Shell>);
+        fn widget_visible(self: &Shell) -> bool;
+        fn widget_width(self: &Shell) -> u32;
+        fn widget_height(self: &Shell) -> u32;
+        fn widget_pixel(self: &Shell, x: u32) -> u32;
+        fn press_key(self: Pin<&mut Shell>, key: u16, text: &str);
+        fn release_key(self: Pin<&mut Shell>, key: u16);
+        fn select_machine(self: Pin<&mut Shell>, id: &str) -> bool;
+        fn tick(self: Pin<&mut Shell>);
+        fn exec(self: Pin<&mut Shell>);
+    }
+}
+
+const USAGE: &str = "\
+Usage: mojave-qt [--machine ID] [--help]
+
+--machine ID    Start this preset. Otherwise the window shows snow.
+--help          Print this usage and exit.
+";
+
+struct Host {
+    screens: ScreenRegistry,
+    screen: SharedFramebuffer,
+    machine: Option<Machine<Box<dyn Cpu>>>,
+    clock: Clock,
+    ids: Vec<String>,
+    registry: Registry,
+}
+
+impl Host {
+    fn open(registry: Registry) -> Self {
+        let mut screens = ScreenRegistry::new();
+        let screen = screens.request("main", DEFAULT_WIDTH, DEFAULT_HEIGHT);
+        screen.borrow_mut().fill_snow();
+        let ids = registry.ids().map(str::to_string).collect();
+        Self {
+            screens,
+            screen,
+            machine: None,
+            clock: Clock::new(0),
+            ids,
+            registry,
+        }
+    }
+
+    fn width(&self) -> u32 {
+        u32::from(self.screen.borrow().width())
+    }
+
+    fn height(&self) -> u32 {
+        u32::from(self.screen.borrow().height())
+    }
+
+    fn pixels(&self) -> Vec<u8> {
+        let frame = self.screen.borrow();
+        let mut bytes =
+            Vec::with_capacity(usize::from(frame.width()) * usize::from(frame.height()) * 4);
+        for y in 0..frame.height() {
+            for x in 0..frame.width() {
+                bytes.extend_from_slice(&rgba(frame.get_pixel(x, y)));
+            }
+        }
+        bytes
+    }
+
+    fn machine_ids(&self) -> Vec<String> {
+        self.ids.clone()
+    }
+
+    fn running(&self) -> bool {
+        self.machine.is_some()
+    }
+
+    fn key_down(&mut self, key: u16) {
+        if let Some(machine) = &mut self.machine {
+            machine.key_down(key);
+        }
+    }
+
+    fn key_up(&mut self, key: u16) {
+        if let Some(machine) = &mut self.machine {
+            machine.key_up(key);
+        }
+    }
+
+    fn typed_char(&mut self, ch: u32) {
+        let Some(ch) = char::from_u32(ch) else {
+            return;
+        };
+        if let Some(machine) = &mut self.machine {
+            machine.typed_char(ch);
+        }
+    }
+
+    fn start_machine(&mut self, id: &str) -> bool {
+        let Some(contract) = self.registry.lookup(id).copied() else {
+            return false;
+        };
+        self.install(contract);
+        true
+    }
+
+    fn install(&mut self, contract: Contract) {
+        let mut machine = contract.machine();
+        machine.set_guest_cpu_clock_hz(contract.guest_cpu_clock_hz);
+        let Some(screen) = machine.request_screen(
+            &mut self.screens,
+            Some("main"),
+            DEFAULT_WIDTH,
+            DEFAULT_HEIGHT,
+        ) else {
+            return;
+        };
+        self.screen = screen;
+        self.clock = Clock::new(contract.guest_cpu_clock_hz);
+        self.clock.reset();
+        self.machine = Some(machine);
+    }
+
+    fn frame(&mut self) {
+        if let Some(machine) = &mut self.machine {
+            step_for_frame(machine, &mut self.clock, DEFAULT_FRAME_HZ, || false);
+        }
+    }
+}
+
+fn rgba(color: u32) -> [u8; 4] {
+    [
+        u8::try_from(color & 0xFF).unwrap_or(0),
+        u8::try_from((color >> 8) & 0xFF).unwrap_or(0),
+        u8::try_from((color >> 16) & 0xFF).unwrap_or(0),
+        u8::try_from((color >> 24) & 0xFF).unwrap_or(0),
+    ]
+}
+
+struct Options {
+    machine: Option<String>,
+}
+
+/// Parse `args` and open the shell. Returns the process exit code.
+pub fn run(
+    args: impl IntoIterator<Item = impl AsRef<str>>,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> i32 {
+    let args: Vec<String> = args
+        .into_iter()
+        .map(|arg| arg.as_ref().to_string())
+        .collect();
+    if args.iter().any(|arg| arg == "--help") {
+        return if write!(stdout, "{USAGE}").is_ok() {
+            0
+        } else {
+            1
+        };
+    }
+    let Some(options) = parse(&args) else {
+        let _ = write!(stderr, "{USAGE}");
+        return 1;
+    };
+    let registry = Registry::builtin();
+    if let Some(id) = options.machine.as_deref()
+        && registry.lookup(id).is_none()
+    {
+        let _ = writeln!(stderr, "unknown machine '{id}'");
+        return 1;
+    }
+    let mut host = Host::open(registry);
+    if let Some(id) = options.machine.as_deref() {
+        host.start_machine(id);
+    }
+    let mut shell = ffi::open_shell(Box::new(host), false);
+    if shell.is_null() {
+        let _ = writeln!(stderr, "failed to open the Qt window");
+        return 1;
+    }
+    shell.pin_mut().exec();
+    0
+}
+
+#[cfg(test)]
+pub(crate) fn open_offscreen(registry: Registry) -> cxx::UniquePtr<ffi::Shell> {
+    ffi::open_shell(Box::new(Host::open(registry)), true)
+}
+
+fn parse(args: &[String]) -> Option<Options> {
+    let mut machine = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        index += 1;
+        match arg {
+            "--machine" => machine = Some(args.get(index)?.clone()),
+            _ => return None,
+        }
+        index += 1;
+    }
+    Some(Options { machine })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use mojave_cli::{Contract, Registry};
+    use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
+    use mojave_core::{Cpu, Framebuffer, Keyboard, Machine, SharedBus, Video};
+
+    use super::{USAGE, open_offscreen, run};
+
+    struct Idle {
+        bus: Option<SharedBus>,
+    }
+
+    impl Cpu for Idle {
+        fn step(&mut self) -> u32 {
+            1
+        }
+
+        fn halted(&self) -> bool {
+            true
+        }
+
+        fn bus_slot(&mut self) -> &mut Option<SharedBus> {
+            &mut self.bus
+        }
+    }
+
+    thread_local! {
+        static EDGES: RefCell<Vec<Edge>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum Edge {
+        Down(u16),
+        Up(u16),
+        Char(char),
+    }
+
+    struct Log;
+
+    impl Keyboard for Log {
+        fn key_down(&mut self, key: u16) {
+            EDGES.with(|edges| edges.borrow_mut().push(Edge::Down(key)));
+        }
+
+        fn key_up(&mut self, key: u16) {
+            EDGES.with(|edges| edges.borrow_mut().push(Edge::Up(key)));
+        }
+
+        fn typed_char(&mut self, ch: char) {
+            EDGES.with(|edges| edges.borrow_mut().push(Edge::Char(ch)));
+        }
+    }
+
+    struct Painter;
+
+    impl Video for Painter {
+        fn refresh(&mut self, _bus: &mojave_core::SharedBus, screen: &mut Framebuffer) {
+            screen.set_pixel(0, 0, 0xFF00_00AA);
+        }
+    }
+
+    fn factory() -> Machine<Box<dyn Cpu>> {
+        let mut machine = Machine::new(Box::new(Idle { bus: None }) as Box<dyn Cpu>);
+        machine.set_keyboard(Log);
+        machine.set_video(Painter);
+        machine
+    }
+
+    fn invoke(args: &[&str]) -> (i32, String, String) {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let status = run(args, &mut stdout, &mut stderr);
+        (
+            status,
+            String::from_utf8(stdout).unwrap(),
+            String::from_utf8(stderr).unwrap(),
+        )
+    }
+
+    #[test]
+    fn help_prints_usage_and_an_unknown_machine_is_an_error() {
+        let (status, stdout, stderr) = invoke(&["--help"]);
+        assert_eq!(status, 0);
+        assert_eq!(stdout, USAGE);
+        assert!(stderr.is_empty());
+        let (status, _, stderr) = invoke(&["--machine", "z80"]);
+        assert_eq!(status, 1);
+        assert_eq!(stderr, "unknown machine 'z80'\n");
+    }
+
+    #[test]
+    fn the_screen_is_visible_with_snow_before_a_machine_starts() {
+        EDGES.with(|edges| edges.borrow_mut().clear());
+        let contract = Contract {
+            id: "fixture",
+            guest_cpu_clock_hz: 0,
+            default_load: 0,
+            rom: None,
+            ram: None,
+            factory,
+        };
+        let mut shell = open_offscreen(Registry::new(vec![contract]));
+        assert!(!shell.is_null());
+        shell.pin_mut().present();
+        let mut snow = Framebuffer::new(DEFAULT_WIDTH, DEFAULT_HEIGHT);
+        snow.fill_snow();
+        assert!(shell.widget_visible());
+        assert_eq!(
+            (shell.widget_width(), shell.widget_height()),
+            (u32::from(DEFAULT_WIDTH), u32::from(DEFAULT_HEIGHT))
+        );
+        assert_eq!(shell.widget_pixel(0), snow.get_pixel(0, 0));
+        assert_eq!(shell.widget_pixel(1), snow.get_pixel(1, 0));
+
+        assert!(shell.pin_mut().select_machine("fixture"));
+        shell.pin_mut().tick();
+        assert_eq!(shell.widget_pixel(0), 0xFF00_00AA);
+
+        shell.pin_mut().press_key(0x41, "A");
+        shell.pin_mut().release_key(0x41);
+        let edges = EDGES.with(|edges| edges.borrow().clone());
+        assert_eq!(
+            edges,
+            vec![Edge::Down(0x41), Edge::Char('A'), Edge::Up(0x41)]
+        );
+    }
+}

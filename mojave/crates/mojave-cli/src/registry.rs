@@ -56,6 +56,11 @@ impl Registry {
     pub fn lookup(&self, id: &str) -> Option<&Contract> {
         self.contracts.iter().find(|contract| contract.id == id)
     }
+
+    /// Preset ids in lookup order.
+    pub fn ids(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.contracts.iter().map(|contract| contract.id)
+    }
 }
 
 #[cfg(test)]

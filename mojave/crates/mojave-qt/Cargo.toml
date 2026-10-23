@@ -1,0 +1,20 @@
+[package]
+name = "mojave-qt"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autobins = false
+description = "Qt shell for the Mojave framebuffer."
+
+[[bin]]
+name = "mojave-qt"
+path = "src/main.rs"
+
+[dependencies]
+cxx = "1"
+mojave-cli = { path = "../mojave-cli" }
+mojave-core = { path = "../mojave-core" }
+
+[build-dependencies]
+cxx-build = "1"
+pkg-config = "0.3"

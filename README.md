@@ -39,6 +39,12 @@ Run the SDL window with `make run-sdl`. Arguments after `--` are program argumen
 make run-sdl -- --help
 ```
 
+Run the Qt shell with `make run-qt`. Arguments after `--` are program arguments.
+
+```bash
+make run-qt -- --help
+```
+
 ## Project Layout
 
 ```
@@ -62,6 +68,7 @@ make lint                # Run clippy
 make quality             # Format check, clippy, the full suite, and the isolation guard
 make run -- --help       # Run the headless binary
 make run-sdl -- --help   # Run the SDL window
+make run-qt -- --help    # Run the Qt shell
 make install             # Copy the release binary to ~/.local/bin
 make install-system      # Copy the release binary to /usr/local/bin
 make uninstall           # Remove the binary from ~/.local/bin

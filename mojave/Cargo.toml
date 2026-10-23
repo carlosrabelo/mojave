@@ -1,3 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/mojave-cli", "crates/mojave-core", "crates/mojave-sdl"]
+members = [
+    "crates/mojave-cli",
+    "crates/mojave-core",
+    "crates/mojave-qt",
+    "crates/mojave-sdl",
+]
