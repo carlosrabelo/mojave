@@ -2,6 +2,10 @@
 //!
 //! This crate performs no host I/O.
 
+pub mod device;
+
+pub use device::Device;
+
 #[cfg(test)]
 mod tests {
     #[test]
