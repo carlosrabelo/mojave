@@ -1,5 +1,5 @@
 //! MOS 6502. Addressing, dispatch, loads, stores, transfers, ALU, compare, `BIT`,
-//! increment, decrement, and shifts are real.
+//! increment, decrement, shifts, jumps, and branches are real.
 //!
 //! Other handlers keep the placeholder effect until their task. Unofficial opcodes
 //! stay on that placeholder. IRQ and NMI are stored and ignored until their task.
@@ -374,12 +374,63 @@ fn shift(cpu: &mut M6502) -> u32 {
     base + operand.extra
 }
 
-fn jump(_cpu: &mut M6502) -> u32 {
-    2
+fn push(cpu: &mut M6502, value: u8) {
+    cpu.write_byte(0x0100 | u16::from(cpu.sp), value);
+    cpu.sp = cpu.sp.wrapping_sub(1);
 }
 
-fn branch(_cpu: &mut M6502) -> u32 {
-    2
+fn pull(cpu: &mut M6502) -> u8 {
+    cpu.sp = cpu.sp.wrapping_add(1);
+    cpu.read_byte(0x0100 | u16::from(cpu.sp))
+}
+
+fn jump(cpu: &mut M6502) -> u32 {
+    match cpu.opcode {
+        0x4C => {
+            cpu.pc = cpu.operand(AddressMode::Absolute, false).address;
+            3
+        }
+        0x6C => {
+            cpu.pc = cpu.operand(AddressMode::Indirect, false).address;
+            5
+        }
+        0x20 => {
+            let target = cpu.operand(AddressMode::Absolute, false).address;
+            let return_at = cpu.pc.wrapping_sub(1);
+            push(cpu, (return_at >> 8) as u8);
+            push(cpu, return_at as u8);
+            cpu.pc = target;
+            6
+        }
+        0x60 => {
+            let low = u16::from(pull(cpu));
+            let high = u16::from(pull(cpu));
+            cpu.pc = (low | (high << 8)).wrapping_add(1);
+            6
+        }
+        _ => 2,
+    }
+}
+
+fn branch(cpu: &mut M6502) -> u32 {
+    let taken = match cpu.opcode {
+        0x10 => (cpu.p & FLAG_N) == 0,
+        0x30 => (cpu.p & FLAG_N) != 0,
+        0x50 => (cpu.p & FLAG_V) == 0,
+        0x70 => (cpu.p & FLAG_V) != 0,
+        0x90 => (cpu.p & FLAG_C) == 0,
+        0xB0 => (cpu.p & FLAG_C) != 0,
+        0xD0 => (cpu.p & FLAG_Z) == 0,
+        0xF0 => (cpu.p & FLAG_Z) != 0,
+        _ => false,
+    };
+    let operand = cpu.operand(AddressMode::Relative, false);
+    if !taken {
+        return 2;
+    }
+    let crossed = (cpu.pc ^ operand.address) & 0xFF00 != 0;
+    cpu.pc = operand.address;
+    if crossed { 4 } else { 3 }
 }
 
 fn brk(_cpu: &mut M6502) -> u32 {
@@ -1833,5 +1884,108 @@ mod tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen, super::SHIFTS);
+    }
+
+    #[test]
+    fn jumps_set_pc_and_jsr_pushes_the_last_operand_byte() {
+        let (cpu, cycles) = run(&[0x4C, 0x34, 0x12], 0x11, 0x22, 0x33, 0xFD, 0x41, &[]);
+        assert_eq!(cycles, 3);
+        assert_eq!(value(&cpu, "PC"), 0x1234);
+        assert_eq!(value(&cpu, "SP"), 0xFD);
+        assert_eq!(value(&cpu, "P"), 0x61);
+        assert_eq!(value(&cpu, "A"), 0x33);
+        assert_eq!(value(&cpu, "X"), 0x11);
+        assert_eq!(value(&cpu, "Y"), 0x22);
+
+        let (cpu, cycles) = run(
+            &[0x6C, 0x00, 0x02],
+            0x11,
+            0x22,
+            0x33,
+            0xFD,
+            0x41,
+            &[(0x0200, 0x34), (0x0201, 0x12)],
+        );
+        assert_eq!(cycles, 5);
+        assert_eq!(value(&cpu, "PC"), 0x1234);
+        assert_eq!(value(&cpu, "SP"), 0xFD);
+        assert_eq!(value(&cpu, "P"), 0x61);
+
+        let (cpu, cycles) = run(
+            &[0x6C, 0xFF, 0x02],
+            0x11,
+            0x22,
+            0x33,
+            0xFD,
+            0x41,
+            &[(0x02FF, 0x34), (0x0200, 0x12), (0x0300, 0x99)],
+        );
+        assert_eq!(cycles, 5);
+        assert_eq!(value(&cpu, "PC"), 0x1234);
+
+        let (mut cpu, cycles) = run(&[0x20, 0x00, 0x20], 0x11, 0x22, 0x33, 0xFF, 0x41, &[]);
+        assert_eq!(cycles, 6);
+        assert_eq!(value(&cpu, "PC"), 0x2000);
+        assert_eq!(value(&cpu, "SP"), 0xFD);
+        assert_eq!(value(&cpu, "P"), 0x61);
+        assert_eq!(value(&cpu, "A"), 0x33);
+        assert_eq!(cpu.read_byte(0x01FF), 0x10);
+        assert_eq!(cpu.read_byte(0x01FE), 0x02);
+        plant(&mut cpu, 0x2000, &[0x60]);
+        assert_eq!(cpu.step(), 6);
+        assert_eq!(value(&cpu, "PC"), 0x1003);
+        assert_eq!(value(&cpu, "SP"), 0xFF);
+        assert_eq!(value(&cpu, "P"), 0x61);
+
+        let (mut cpu, cycles) = run(&[0x20, 0x00, 0x20], 0x11, 0x22, 0x33, 0x00, 0x41, &[]);
+        assert_eq!(cycles, 6);
+        assert_eq!(value(&cpu, "PC"), 0x2000);
+        assert_eq!(value(&cpu, "SP"), 0xFE);
+        assert_eq!(cpu.read_byte(0x0100), 0x10);
+        assert_eq!(cpu.read_byte(0x01FF), 0x02);
+        plant(&mut cpu, 0x2000, &[0x60]);
+        assert_eq!(cpu.step(), 6);
+        assert_eq!(value(&cpu, "PC"), 0x1003);
+        assert_eq!(value(&cpu, "SP"), 0x00);
+    }
+
+    #[test]
+    fn branches_take_two_three_or_four_cycles() {
+        // opcode, flags that take the branch, flags that skip it
+        let conditions = [
+            (0x10, 0x00, 0x80),
+            (0x30, 0x80, 0x00),
+            (0x50, 0x00, 0x40),
+            (0x70, 0x40, 0x00),
+            (0x90, 0x00, 0x01),
+            (0xB0, 0x01, 0x00),
+            (0xD0, 0x00, 0x02),
+            (0xF0, 0x02, 0x00),
+        ];
+        let mut seen = Vec::new();
+        for (opcode, taken, skipped) in conditions {
+            seen.push(opcode);
+            let check = |pc, offset, flags, expect_pc, cycles| {
+                let mut cpu = ready(pc, 0x11, 0x22);
+                cpu.a = 0x33;
+                cpu.sp = 0x55;
+                cpu.p = flags;
+                plant(&mut cpu, pc, &[opcode, offset]);
+                assert_eq!(cpu.step(), cycles, "{opcode:#04x} at {pc:#06x}");
+                assert_eq!(cpu.pc, expect_pc, "{opcode:#04x} at {pc:#06x}");
+                assert_eq!(value(&cpu, "P"), u16::from(flags | 0x20), "{opcode:#04x}");
+                assert_eq!(value(&cpu, "A"), 0x33, "{opcode:#04x}");
+                assert_eq!(value(&cpu, "X"), 0x11, "{opcode:#04x}");
+                assert_eq!(value(&cpu, "Y"), 0x22, "{opcode:#04x}");
+                assert_eq!(value(&cpu, "SP"), 0x55, "{opcode:#04x}");
+            };
+            check(0x1000, 0x02, skipped, 0x1002, 2);
+            check(0x1000, 0xFD, skipped, 0x1002, 2);
+            check(0x1000, 0x02, taken, 0x1004, 3);
+            check(0x1000, 0xFD, taken, 0x0FFF, 4);
+            check(0x10FD, 0x02, taken, 0x1101, 4);
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, super::BRANCHES);
     }
 }
