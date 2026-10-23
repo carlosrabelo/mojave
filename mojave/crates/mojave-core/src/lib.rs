@@ -5,12 +5,14 @@
 pub mod bus;
 pub mod cpu;
 pub mod device;
+pub mod machine;
 pub mod memory;
 pub mod port;
 
 pub use bus::{Bus, Overlap};
 pub use cpu::{Cpu, Register, SharedBus};
 pub use device::Device;
+pub use machine::Machine;
 pub use memory::Memory;
 pub use port::PortDevice;
 
