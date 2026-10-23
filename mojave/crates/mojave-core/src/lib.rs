@@ -5,6 +5,7 @@
 pub mod bus;
 pub mod cpu;
 pub mod device;
+pub mod framebuffer;
 pub mod m6502;
 pub mod m6507;
 pub mod machine;
@@ -19,6 +20,7 @@ pub mod test_support;
 pub use bus::{Bus, Overlap};
 pub use cpu::{Cpu, Register, SharedBus};
 pub use device::Device;
+pub use framebuffer::{DirtyRect, Framebuffer};
 pub use m6502::M6502;
 pub use m6507::M6507;
 pub use machine::Machine;
