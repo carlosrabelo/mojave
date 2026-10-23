@@ -1,4 +1,5 @@
-//! MOS 6502. Addressing, dispatch, loads, stores, transfers, and ALU are real.
+//! MOS 6502. Addressing, dispatch, loads, stores, transfers, ALU, compare, `BIT`,
+//! increment, decrement, and shifts are real.
 //!
 //! Other handlers keep the placeholder effect until their task. Unofficial opcodes
 //! stay on that placeholder. IRQ and NMI are stored and ignored until their task.
@@ -251,20 +252,126 @@ fn binary_add(cpu: &mut M6502, value: u8) {
     }
 }
 
-fn compare(_cpu: &mut M6502) -> u32 {
-    2
+fn compare(cpu: &mut M6502) -> u32 {
+    let (mode, base) = match cpu.opcode {
+        0xC0 | 0xC9 | 0xE0 => (AddressMode::Immediate, 2),
+        0xC4 | 0xC5 | 0xE4 => (AddressMode::ZeroPage, 3),
+        0xD5 => (AddressMode::ZeroPageX, 4),
+        0xCC | 0xCD | 0xEC => (AddressMode::Absolute, 4),
+        0xDD => (AddressMode::AbsoluteX, 4),
+        0xD9 => (AddressMode::AbsoluteY, 4),
+        0xC1 => (AddressMode::IndexedIndirect, 6),
+        0xD1 => (AddressMode::IndirectIndexed, 5),
+        _ => (AddressMode::Implied, 2),
+    };
+    let operand = cpu.operand(mode, false);
+    let value = if matches!(mode, AddressMode::Immediate) {
+        operand.address as u8
+    } else {
+        cpu.read_byte(operand.address)
+    };
+    let register = match cpu.opcode {
+        0xE0 | 0xE4 | 0xEC => cpu.x,
+        0xC0 | 0xC4 | 0xCC => cpu.y,
+        _ => cpu.a,
+    };
+    let difference = register.wrapping_sub(value);
+    cpu.p &= !(FLAG_N | FLAG_Z | FLAG_C);
+    if difference & FLAG_N != 0 {
+        cpu.p |= FLAG_N;
+    }
+    if difference == 0 {
+        cpu.p |= FLAG_Z;
+    }
+    if register >= value {
+        cpu.p |= FLAG_C;
+    }
+    base + operand.extra
 }
 
-fn bit(_cpu: &mut M6502) -> u32 {
-    2
+fn bit(cpu: &mut M6502) -> u32 {
+    let (mode, base) = match cpu.opcode {
+        0x24 => (AddressMode::ZeroPage, 3),
+        _ => (AddressMode::Absolute, 4),
+    };
+    let operand = cpu.operand(mode, false);
+    let value = cpu.read_byte(operand.address);
+    cpu.p &= !(FLAG_N | FLAG_V | FLAG_Z);
+    if value & FLAG_N != 0 {
+        cpu.p |= FLAG_N;
+    }
+    if value & FLAG_V != 0 {
+        cpu.p |= FLAG_V;
+    }
+    if (cpu.a & value) == 0 {
+        cpu.p |= FLAG_Z;
+    }
+    base + operand.extra
 }
 
-fn inc_dec(_cpu: &mut M6502) -> u32 {
-    2
+/// `INC` and `DEC` set `N` and `Z` from the written byte. `C` stays.
+fn inc_dec(cpu: &mut M6502) -> u32 {
+    let (mode, base) = match cpu.opcode {
+        0xC6 | 0xE6 => (AddressMode::ZeroPage, 5),
+        0xD6 | 0xF6 => (AddressMode::ZeroPageX, 6),
+        0xCE | 0xEE => (AddressMode::Absolute, 6),
+        0xDE | 0xFE => (AddressMode::AbsoluteX, 7),
+        _ => (AddressMode::Implied, 2),
+    };
+    let operand = cpu.operand(mode, true);
+    let increment = matches!(cpu.opcode, 0xC8 | 0xE6 | 0xE8 | 0xEE | 0xF6 | 0xFE);
+    let value = match cpu.opcode {
+        0xE8 | 0xCA => cpu.x,
+        0xC8 | 0x88 => cpu.y,
+        _ => cpu.read_byte(operand.address),
+    };
+    let result = if increment {
+        value.wrapping_add(1)
+    } else {
+        value.wrapping_sub(1)
+    };
+    match cpu.opcode {
+        0xE8 | 0xCA => cpu.x = result,
+        0xC8 | 0x88 => cpu.y = result,
+        _ => cpu.write_byte(operand.address, result),
+    }
+    set_nz(cpu, result);
+    base + operand.extra
 }
 
-fn shift(_cpu: &mut M6502) -> u32 {
-    2
+fn shift(cpu: &mut M6502) -> u32 {
+    let (mode, base) = match cpu.opcode & 0x1F {
+        0x0A => (AddressMode::Accumulator, 2),
+        0x06 => (AddressMode::ZeroPage, 5),
+        0x16 => (AddressMode::ZeroPageX, 6),
+        0x0E => (AddressMode::Absolute, 6),
+        0x1E => (AddressMode::AbsoluteX, 7),
+        _ => (AddressMode::Implied, 2),
+    };
+    let operand = cpu.operand(mode, true);
+    let value = if matches!(mode, AddressMode::Accumulator) {
+        cpu.a
+    } else {
+        cpu.read_byte(operand.address)
+    };
+    let carry_in = cpu.p & FLAG_C;
+    let (result, carry_out) = match cpu.opcode & 0xE0 {
+        0x20 => ((value << 1) | carry_in, (value & FLAG_N) != 0),
+        0x40 => (value >> 1, (value & FLAG_C) != 0),
+        0x60 => ((value >> 1) | (carry_in << 7), (value & FLAG_C) != 0),
+        _ => (value << 1, (value & FLAG_N) != 0),
+    };
+    if matches!(mode, AddressMode::Accumulator) {
+        cpu.a = result;
+    } else {
+        cpu.write_byte(operand.address, result);
+    }
+    set_nz(cpu, result);
+    cpu.p &= !FLAG_C;
+    if carry_out {
+        cpu.p |= FLAG_C;
+    }
+    base + operand.extra
 }
 
 fn jump(_cpu: &mut M6502) -> u32 {
@@ -1389,5 +1496,342 @@ mod tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen, super::ALU);
+    }
+
+    #[test]
+    fn compare_sets_n_z_c_without_writing_the_register() {
+        let (cpu, cycles) = run(&[0xC9, 0xF0], 0x11, 0x22, 0xF0, 0x55, 0x40, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "A"), 0xF0);
+        assert_eq!(value(&cpu, "P"), 0x63);
+        assert_eq!(value(&cpu, "X"), 0x11);
+        assert_eq!(value(&cpu, "Y"), 0x22);
+
+        let (cpu, cycles) = run(&[0xC9, 0xF1], 0x11, 0x22, 0xF0, 0x55, 0x40, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "A"), 0xF0);
+        assert_eq!(value(&cpu, "P"), 0xE0);
+
+        let mut seen = Vec::new();
+        let mut check = |opcode: u8, crossed: bool| {
+            seen.push(opcode);
+            let kind = match opcode {
+                0xE0 | 0xC0 => 0x09,
+                0xE4 | 0xC4 => 0x05,
+                0xEC | 0xCC => 0x0D,
+                _ => opcode & 0x1F,
+            };
+            let (operand, mut x, mut y, patches) = match (kind, crossed) {
+                (0x09, _) => (vec![0x22], 0, 0, vec![]),
+                (0x05, _) => (vec![0x40], 0, 0, vec![(0x0040, 0x22)]),
+                (0x15, _) => (vec![0x40], 2, 0, vec![(0x0042, 0x22)]),
+                (0x0D, _) => (vec![0x34, 0x12], 0, 0, vec![(0x1234, 0x22)]),
+                (0x1D, false) => (vec![0x00, 0x21], 1, 0, vec![(0x2101, 0x22)]),
+                (0x1D, true) => (vec![0xFF, 0x20], 1, 0, vec![(0x2100, 0x22)]),
+                (0x19, false) => (vec![0x00, 0x21], 0, 1, vec![(0x2101, 0x22)]),
+                (0x19, true) => (vec![0xFF, 0x20], 0, 1, vec![(0x2100, 0x22)]),
+                (0x01, _) => (
+                    vec![0x10],
+                    1,
+                    0,
+                    vec![(0x0011, 0x34), (0x0012, 0x12), (0x1234, 0x22)],
+                ),
+                (0x11, false) => (
+                    vec![0x20],
+                    0,
+                    1,
+                    vec![(0x0020, 0x00), (0x0021, 0x21), (0x2101, 0x22)],
+                ),
+                (0x11, true) => (
+                    vec![0x20],
+                    0,
+                    1,
+                    vec![(0x0020, 0xFF), (0x0021, 0x20), (0x2100, 0x22)],
+                ),
+                _ => panic!("{opcode:#04x}"),
+            };
+            let base = match kind {
+                0x09 => 2,
+                0x05 => 3,
+                0x15 | 0x0D | 0x1D | 0x19 => 4,
+                0x01 => 6,
+                0x11 => 5,
+                _ => panic!("{opcode:#04x}"),
+            };
+            let (a, expect_p) = match opcode {
+                0xE0 | 0xE4 | 0xEC => {
+                    x = 0x80;
+                    (0x11, 0x61)
+                }
+                0xC0 | 0xC4 | 0xCC => {
+                    y = 0x01;
+                    (0x11, 0xE0)
+                }
+                _ => (0xF0, 0xE1),
+            };
+            let mut bytes = vec![opcode];
+            bytes.extend_from_slice(&operand);
+            let (cpu, got) = run(&bytes, x, y, a, 0x55, 0x40, &patches);
+            assert_eq!(got, base + u32::from(crossed), "{opcode:#04x}");
+            assert_eq!(cpu.pc, 0x1000 + bytes.len() as u16, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "A"), u16::from(a), "{opcode:#04x}");
+            assert_eq!(value(&cpu, "X"), u16::from(x), "{opcode:#04x}");
+            assert_eq!(value(&cpu, "Y"), u16::from(y), "{opcode:#04x}");
+            assert_eq!(value(&cpu, "P"), expect_p, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "SP"), 0x55, "{opcode:#04x}");
+        };
+
+        for opcode in super::COMPARES {
+            check(opcode, false);
+            if matches!(opcode, 0xD1 | 0xD9 | 0xDD) {
+                check(opcode, true);
+            }
+        }
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen, super::COMPARES);
+    }
+
+    #[test]
+    fn bit_sets_n_and_v_from_the_operand_and_z_from_the_and() {
+        let check = |opcode, operand: &[u8], a, patches: &[(u16, u8)], expect_p, cycles| {
+            let mut bytes = vec![opcode];
+            bytes.extend_from_slice(operand);
+            let (cpu, got) = run(&bytes, 0x11, 0x22, a, 0x55, 0x01, patches);
+            assert_eq!(got, cycles, "{opcode:#04x}");
+            assert_eq!(cpu.pc, 0x1000 + bytes.len() as u16, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "A"), u16::from(a), "{opcode:#04x}");
+            assert_eq!(value(&cpu, "P"), expect_p, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "X"), 0x11, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "Y"), 0x22, "{opcode:#04x}");
+        };
+
+        check(0x24, &[0x40], 0x0F, &[(0x0040, 0xC0)], 0xE3, 3);
+        check(0x2C, &[0x34, 0x12], 0x0F, &[(0x1234, 0xC0)], 0xE3, 4);
+        check(0x24, &[0x40], 0x40, &[(0x0040, 0x40)], 0x61, 3);
+        check(0x24, &[0x40], 0x0F, &[(0x0040, 0x00)], 0x23, 3);
+    }
+
+    #[test]
+    fn inc_and_dec_write_the_result_and_set_n_z() {
+        let (cpu, cycles) = run(&[0xE8], 0xFF, 0x11, 0x22, 0x55, 0x01, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "X"), 0x00);
+        assert_eq!(value(&cpu, "P"), 0x23);
+        assert_eq!(value(&cpu, "Y"), 0x11);
+        assert_eq!(value(&cpu, "A"), 0x22);
+
+        let (cpu, cycles) = run(&[0xCA], 0x00, 0x11, 0x22, 0x55, 0x01, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "X"), 0xFF);
+        assert_eq!(value(&cpu, "P"), 0xA1);
+
+        let (cpu, cycles) = run(&[0xC8], 0x11, 0x7F, 0x22, 0x55, 0x41, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "Y"), 0x80);
+        assert_eq!(value(&cpu, "P"), 0xE1);
+
+        let (cpu, cycles) = run(&[0x88], 0x11, 0x01, 0x22, 0x55, 0x41, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "Y"), 0x00);
+        assert_eq!(value(&cpu, "P"), 0x63);
+
+        let mut seen = Vec::new();
+        let mut check = |opcode: u8, crossed: bool| {
+            seen.push(opcode);
+            let increment = matches!(opcode, 0xC8 | 0xE6 | 0xE8 | 0xEE | 0xF6 | 0xFE);
+            let expect = if increment { 0x80 } else { 0x7E };
+            let expect_p = if increment { 0xE1 } else { 0x61 };
+            let (operand, x, y, patches, address, cycles) = match opcode {
+                0xE8 | 0xCA => (vec![], 0x7F, 0x11, vec![], None, 2),
+                0xC8 | 0x88 => (vec![], 0x11, 0x7F, vec![], None, 2),
+                0xE6 | 0xC6 => (
+                    vec![0x40],
+                    0x11,
+                    0x12,
+                    vec![(0x0040u16, 0x7Fu8)],
+                    Some(0x0040),
+                    5,
+                ),
+                0xF6 | 0xD6 => (
+                    vec![0x40],
+                    0x02,
+                    0x12,
+                    vec![(0x0042, 0x7F)],
+                    Some(0x0042),
+                    6,
+                ),
+                0xEE | 0xCE => (
+                    vec![0x34, 0x12],
+                    0x11,
+                    0x12,
+                    vec![(0x1234, 0x7F)],
+                    Some(0x1234),
+                    6,
+                ),
+                0xFE | 0xDE if !crossed => (
+                    vec![0x00, 0x21],
+                    0x01,
+                    0x12,
+                    vec![(0x2101, 0x7F)],
+                    Some(0x2101),
+                    7,
+                ),
+                0xFE | 0xDE => (
+                    vec![0xFF, 0x20],
+                    0x01,
+                    0x12,
+                    vec![(0x2100, 0x7F)],
+                    Some(0x2100),
+                    7,
+                ),
+                _ => panic!("{opcode:#04x}"),
+            };
+            let mut bytes = vec![opcode];
+            bytes.extend_from_slice(&operand);
+            let (mut cpu, got) = run(&bytes, x, y, 0x22, 0x55, 0x41, &patches);
+            assert_eq!(got, cycles, "{opcode:#04x} crossed={crossed}");
+            assert_eq!(cpu.pc, 0x1000 + bytes.len() as u16, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "P"), expect_p, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "SP"), 0x55, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "A"), 0x22, "{opcode:#04x}");
+            if let Some(address) = address {
+                assert_eq!(cpu.read_byte(address), expect, "{opcode:#04x}");
+                assert_eq!(value(&cpu, "X"), u16::from(x), "{opcode:#04x}");
+                assert_eq!(value(&cpu, "Y"), u16::from(y), "{opcode:#04x}");
+            } else if matches!(opcode, 0xE8 | 0xCA) {
+                assert_eq!(value(&cpu, "X"), u16::from(expect), "{opcode:#04x}");
+                assert_eq!(value(&cpu, "Y"), 0x11, "{opcode:#04x}");
+            } else {
+                assert_eq!(value(&cpu, "Y"), u16::from(expect), "{opcode:#04x}");
+                assert_eq!(value(&cpu, "X"), 0x11, "{opcode:#04x}");
+            }
+        };
+
+        for opcode in super::INC_DECS {
+            check(opcode, false);
+            if matches!(opcode, 0xDE | 0xFE) {
+                check(opcode, true);
+            }
+        }
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen, super::INC_DECS);
+    }
+
+    #[test]
+    fn shifts_write_the_result_and_rotate_through_carry() {
+        let (cpu, cycles) = run(&[0x0A], 0, 0, 0x80, 0x55, 0x40, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "A"), 0x00);
+        assert_eq!(value(&cpu, "P"), 0x63);
+
+        let (cpu, cycles) = run(&[0x4A], 0, 0, 0x01, 0x55, 0x40, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "A"), 0x00);
+        assert_eq!(value(&cpu, "P"), 0x63);
+
+        let (cpu, cycles) = run(&[0x2A], 0, 0, 0x80, 0x55, 0x41, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "A"), 0x01);
+        assert_eq!(value(&cpu, "P"), 0x61);
+
+        let (cpu, cycles) = run(&[0x2A], 0, 0, 0x00, 0x55, 0x00, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "A"), 0x00);
+        assert_eq!(value(&cpu, "P"), 0x22);
+
+        let (cpu, cycles) = run(&[0x6A], 0, 0, 0x01, 0x55, 0x00, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "A"), 0x00);
+        assert_eq!(value(&cpu, "P"), 0x23);
+
+        let (cpu, cycles) = run(&[0x6A], 0, 0, 0x00, 0x55, 0x01, &[]);
+        assert_eq!(cycles, 2);
+        assert_eq!(value(&cpu, "A"), 0x80);
+        assert_eq!(value(&cpu, "P"), 0xA0);
+
+        let mut seen = Vec::new();
+        let mut check = |opcode: u8, crossed: bool| {
+            seen.push(opcode);
+            let kind = opcode & 0x1F;
+            let (operand, x, y, patches, address, cycles) = match (kind, crossed) {
+                (0x0A, _) => (vec![], 0x11, 0x12, vec![], None, 2),
+                (0x06, _) => (
+                    vec![0x40],
+                    0x11,
+                    0x12,
+                    vec![(0x0040u16, 0x81u8)],
+                    Some(0x0040),
+                    5,
+                ),
+                (0x16, _) => (
+                    vec![0x40],
+                    0x02,
+                    0x12,
+                    vec![(0x0042, 0x81)],
+                    Some(0x0042),
+                    6,
+                ),
+                (0x0E, _) => (
+                    vec![0x34, 0x12],
+                    0x11,
+                    0x12,
+                    vec![(0x1234, 0x81)],
+                    Some(0x1234),
+                    6,
+                ),
+                (0x1E, false) => (
+                    vec![0x00, 0x21],
+                    0x01,
+                    0x12,
+                    vec![(0x2101, 0x81)],
+                    Some(0x2101),
+                    7,
+                ),
+                (0x1E, true) => (
+                    vec![0xFF, 0x20],
+                    0x01,
+                    0x12,
+                    vec![(0x2100, 0x81)],
+                    Some(0x2100),
+                    7,
+                ),
+                _ => panic!("{opcode:#04x}"),
+            };
+            let (expect, expect_p) = match opcode & 0xE0 {
+                0x00 => (0x02, 0x61),
+                0x20 => (0x03, 0x61),
+                0x40 => (0x40, 0x61),
+                0x60 => (0xC0, 0xE1),
+                _ => panic!("{opcode:#04x}"),
+            };
+            let mut bytes = vec![opcode];
+            bytes.extend_from_slice(&operand);
+            let a = if address.is_none() { 0x81 } else { 0x11 };
+            let (mut cpu, got) = run(&bytes, x, y, a, 0x55, 0x41, &patches);
+            assert_eq!(got, cycles, "{opcode:#04x} crossed={crossed}");
+            assert_eq!(cpu.pc, 0x1000 + bytes.len() as u16, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "P"), expect_p, "{opcode:#04x}");
+            assert_eq!(value(&cpu, "X"), u16::from(x), "{opcode:#04x}");
+            assert_eq!(value(&cpu, "Y"), u16::from(y), "{opcode:#04x}");
+            assert_eq!(value(&cpu, "SP"), 0x55, "{opcode:#04x}");
+            if let Some(address) = address {
+                assert_eq!(cpu.read_byte(address), expect, "{opcode:#04x}");
+                assert_eq!(value(&cpu, "A"), 0x11, "{opcode:#04x}");
+            } else {
+                assert_eq!(value(&cpu, "A"), u16::from(expect), "{opcode:#04x}");
+            }
+        };
+
+        for opcode in super::SHIFTS {
+            check(opcode, false);
+            if opcode & 0x1F == 0x1E {
+                check(opcode, true);
+            }
+        }
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen, super::SHIFTS);
     }
 }
