@@ -1,8 +1,33 @@
-//! MOS 6502 stub. `NOP` is real; every other opcode is a placeholder.
+//! MOS 6502. The thirteen addressing modes are real. `step` is still the placeholder.
 //!
-//! The IRQ and NMI lines are stored and ignored until spec `005`.
+//! The IRQ and NMI lines are stored and ignored until their opcode task.
 
 use crate::{Cpu, Register, SharedBus};
+
+/// One of the thirteen operand forms. Opcode tasks are what call it.
+#[allow(dead_code)]
+enum AddressMode {
+    Implied,
+    Accumulator,
+    Immediate,
+    ZeroPage,
+    ZeroPageX,
+    ZeroPageY,
+    Absolute,
+    AbsoluteX,
+    AbsoluteY,
+    Indirect,
+    IndexedIndirect,
+    IndirectIndexed,
+    Relative,
+}
+
+/// Effective address and the page-cross penalty. Opcode tasks are what read it.
+#[allow(dead_code)]
+struct Operand {
+    address: u16,
+    extra: u32,
+}
 
 /// 6502 register file and placeholder `step`.
 pub struct M6502 {
@@ -19,6 +44,8 @@ pub struct M6502 {
     address_mask: u16,
 }
 
+// `operand` stays private until an opcode task calls it.
+#[allow(dead_code)]
 impl M6502 {
     /// Registers at zero. `P` bit 5 is already 1. The reset vector is unread.
     pub fn new() -> Self {
@@ -68,6 +95,107 @@ impl M6502 {
         let address = self.map_address(address);
         let bus = self.bus();
         self.pages.write(&mut bus.borrow_mut(), address, value);
+    }
+
+    /// Form the operand of `mode`. `store` drops the page-cross cycle on the indexed modes.
+    fn operand(&mut self, mode: AddressMode, store: bool) -> Operand {
+        match mode {
+            AddressMode::Implied | AddressMode::Accumulator => Operand {
+                address: 0,
+                extra: 0,
+            },
+            AddressMode::Immediate | AddressMode::ZeroPage => Operand {
+                address: u16::from(self.fetch()),
+                extra: 0,
+            },
+            AddressMode::ZeroPageX => Operand {
+                address: u16::from(self.fetch().wrapping_add(self.x)),
+                extra: 0,
+            },
+            AddressMode::ZeroPageY => Operand {
+                address: u16::from(self.fetch().wrapping_add(self.y)),
+                extra: 0,
+            },
+            AddressMode::Absolute => Operand {
+                address: self.fetch_word(),
+                extra: 0,
+            },
+            AddressMode::AbsoluteX => {
+                let base = self.fetch_word();
+                self.indexed(base, self.x, store)
+            }
+            AddressMode::AbsoluteY => {
+                let base = self.fetch_word();
+                self.indexed(base, self.y, store)
+            }
+            AddressMode::Indirect => {
+                let pointer = self.fetch_word();
+                Operand {
+                    address: self.read_indirect(pointer),
+                    extra: 0,
+                }
+            }
+            AddressMode::IndexedIndirect => {
+                let pointer = self.fetch().wrapping_add(self.x);
+                Operand {
+                    address: self.read_zero_page_word(pointer),
+                    extra: 0,
+                }
+            }
+            AddressMode::IndirectIndexed => {
+                let pointer = self.fetch();
+                let base = self.read_zero_page_word(pointer);
+                self.indexed(base, self.y, store)
+            }
+            AddressMode::Relative => {
+                let offset = self.fetch() as i8;
+                Operand {
+                    address: self.pc.wrapping_add(offset as u16),
+                    extra: 0,
+                }
+            }
+        }
+    }
+
+    /// `base + index`. A changed high byte costs one cycle, except on a store.
+    fn indexed(&self, base: u16, index: u8, store: bool) -> Operand {
+        let address = base.wrapping_add(u16::from(index));
+        let crossed = (base ^ address) & 0xFF00 != 0;
+        Operand {
+            address,
+            extra: u32::from(crossed && !store),
+        }
+    }
+
+    fn fetch(&mut self) -> u8 {
+        let byte = self.read_byte(self.pc);
+        self.pc = self.pc.wrapping_add(1);
+        byte
+    }
+
+    fn fetch_word(&mut self) -> u16 {
+        let low = self.fetch();
+        let high = self.fetch();
+        u16::from(low) | (u16::from(high) << 8)
+    }
+
+    /// Word at `pointer` in page 0. The high byte comes from `(pointer + 1) & 0xFF`.
+    fn read_zero_page_word(&mut self, pointer: u8) -> u16 {
+        let low = self.read_byte(u16::from(pointer));
+        let high = self.read_byte(u16::from(pointer.wrapping_add(1)));
+        u16::from(low) | (u16::from(high) << 8)
+    }
+
+    /// Word at `pointer`. A pointer ending in `0xFF` reads the high byte from `xx00`.
+    fn read_indirect(&mut self, pointer: u16) -> u16 {
+        let low = self.read_byte(pointer);
+        let high_address = if pointer & 0x00FF == 0x00FF {
+            pointer & 0xFF00
+        } else {
+            pointer.wrapping_add(1)
+        };
+        let high = self.read_byte(high_address);
+        u16::from(low) | (u16::from(high) << 8)
     }
 
     /// Placeholder fetch. The 6507 calls this so a later 6502 interrupt path stays off it.
@@ -140,7 +268,7 @@ impl Cpu for M6502 {
 
 #[cfg(test)]
 mod tests {
-    use super::M6502;
+    use super::{AddressMode, M6502};
     use crate::{Bus, Cpu, Device, Memory};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
@@ -269,5 +397,128 @@ mod tests {
         cpu.write_byte(0x2000, 0x22);
         assert_eq!(cpu.read_byte(0x2000), 0x11);
         assert_eq!(writes.get(), 1);
+    }
+
+    fn ready(pc: u16, x: u8, y: u8) -> M6502 {
+        let bus = Rc::new(RefCell::new(Bus::new()));
+        bus.borrow_mut()
+            .attach_memory(0, 0, Memory::new(0x10000, false))
+            .unwrap();
+        let mut cpu = M6502::new();
+        cpu.pc = pc;
+        cpu.x = x;
+        cpu.y = y;
+        cpu.set_bus(bus);
+        cpu
+    }
+
+    fn plant(cpu: &mut M6502, address: u16, bytes: &[u8]) {
+        for (index, byte) in bytes.iter().enumerate() {
+            cpu.write_byte(address.wrapping_add(index as u16), *byte);
+        }
+    }
+
+    #[test]
+    fn implied_accumulator_and_immediate_consume_only_their_operand() {
+        let mut cpu = ready(0x1000, 0, 0);
+        plant(&mut cpu, 0x1000, &[0xAB]);
+        let implied = cpu.operand(AddressMode::Implied, false);
+        assert_eq!(implied.address, 0);
+        assert_eq!(implied.extra, 0);
+        assert_eq!(cpu.pc, 0x1000);
+        let accumulator = cpu.operand(AddressMode::Accumulator, false);
+        assert_eq!(accumulator.extra, 0);
+        assert_eq!(cpu.pc, 0x1000);
+        let immediate = cpu.operand(AddressMode::Immediate, false);
+        assert_eq!(immediate.address, 0x00AB);
+        assert_eq!(immediate.extra, 0);
+        assert_eq!(cpu.pc, 0x1001);
+    }
+
+    #[test]
+    fn zero_page_and_absolute_modes_form_the_named_address() {
+        let mut cpu = ready(0x1000, 0x02, 0x03);
+        plant(&mut cpu, 0x1000, &[0xFE, 0x34, 0x12, 0x10, 0x20]);
+        assert_eq!(cpu.operand(AddressMode::ZeroPage, false).address, 0x00FE);
+        assert_eq!(cpu.operand(AddressMode::Absolute, false).address, 0x1234);
+        cpu.pc = 0x1003;
+        assert_eq!(cpu.operand(AddressMode::ZeroPageX, false).address, 0x0012);
+        cpu.pc = 0x1003;
+        assert_eq!(cpu.operand(AddressMode::ZeroPageY, false).address, 0x0013);
+        cpu.pc = 0x1000;
+        assert_eq!(cpu.operand(AddressMode::ZeroPageX, false).address, 0x0000);
+    }
+
+    #[test]
+    fn a_zero_page_word_wraps_inside_page_zero() {
+        let mut cpu = ready(0x1000, 0x01, 0x00);
+        plant(&mut cpu, 0x0000, &[0x12]);
+        plant(&mut cpu, 0x00FF, &[0x34]);
+        plant(&mut cpu, 0x0100, &[0x99]);
+        plant(&mut cpu, 0x1000, &[0xFE, 0xFF]);
+        assert_eq!(
+            cpu.operand(AddressMode::IndexedIndirect, false).address,
+            0x1234
+        );
+        cpu.pc = 0x1001;
+        cpu.x = 0;
+        assert_eq!(
+            cpu.operand(AddressMode::IndirectIndexed, false).address,
+            0x1234
+        );
+        assert_eq!(cpu.pc, 0x1002);
+    }
+
+    #[test]
+    fn jmp_indirect_reads_the_high_byte_from_the_same_page() {
+        let mut cpu = ready(0x1000, 0, 0);
+        plant(&mut cpu, 0x0200, &[0x12]);
+        plant(&mut cpu, 0x0201, &[0x56]);
+        plant(&mut cpu, 0x02FF, &[0x34]);
+        plant(&mut cpu, 0x0300, &[0x99]);
+        plant(&mut cpu, 0x1000, &[0xFF, 0x02, 0x00, 0x02]);
+        let wrapped = cpu.operand(AddressMode::Indirect, false);
+        assert_eq!(wrapped.address, 0x1234);
+        assert_eq!(wrapped.extra, 0);
+        assert_eq!(cpu.pc, 0x1002);
+        let linear = cpu.operand(AddressMode::Indirect, false);
+        assert_eq!(linear.address, 0x5612);
+        assert_eq!(cpu.pc, 0x1004);
+    }
+
+    #[test]
+    fn indexed_addresses_add_a_cycle_only_when_the_page_changes() {
+        let mut cpu = ready(0x1000, 0x01, 0x02);
+        plant(&mut cpu, 0x0010, &[0xFF, 0x20]);
+        plant(&mut cpu, 0x1000, &[0xFF, 0x20, 0x00, 0x20, 0x10]);
+        let crossed = cpu.operand(AddressMode::AbsoluteX, false);
+        assert_eq!(crossed.address, 0x2100);
+        assert_eq!(crossed.extra, 1);
+        let same_page = cpu.operand(AddressMode::AbsoluteY, false);
+        assert_eq!(same_page.address, 0x2002);
+        assert_eq!(same_page.extra, 0);
+        cpu.pc = 0x1000;
+        let store = cpu.operand(AddressMode::AbsoluteX, true);
+        assert_eq!(store.address, 0x2100);
+        assert_eq!(store.extra, 0);
+        cpu.pc = 0x1004;
+        let indirect = cpu.operand(AddressMode::IndirectIndexed, false);
+        assert_eq!(indirect.address, 0x2101);
+        assert_eq!(indirect.extra, 1);
+        cpu.pc = 0x1004;
+        let indirect_store = cpu.operand(AddressMode::IndirectIndexed, true);
+        assert_eq!(indirect_store.address, 0x2101);
+        assert_eq!(indirect_store.extra, 0);
+    }
+
+    #[test]
+    fn a_relative_operand_is_signed_from_the_next_instruction() {
+        let mut cpu = ready(0x1000, 0, 0);
+        plant(&mut cpu, 0x1000, &[0xFE, 0x02]);
+        assert_eq!(cpu.operand(AddressMode::Relative, false).address, 0x0FFF);
+        assert_eq!(cpu.pc, 0x1001);
+        let forward = cpu.operand(AddressMode::Relative, false);
+        assert_eq!(forward.address, 0x1004);
+        assert_eq!(forward.extra, 0);
     }
 }
