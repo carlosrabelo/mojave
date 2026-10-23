@@ -1,5 +1,5 @@
 //! Z80 with the primary dispatch table.
-//! `NOP`, `HALT`, the main set through `CB`, every `ED` byte, and `DD`/`FD` are real.
+//! `NOP`, `HALT`, the main set through `CB`, every `ED` byte, `DD`/`FD`, and interrupts are real.
 //! The remaining opcodes stay on the placeholder.
 
 use crate::{Cpu, Register, SharedBus};
@@ -29,6 +29,12 @@ pub struct Z80 {
     halted: bool,
     /// Opcode byte just fetched. Handlers read it after `step` has advanced `PC`.
     opcode: u8,
+    nmi_line: bool,
+    nmi_pending: bool,
+    int_line: bool,
+    data_bus: u8,
+    /// `2` after `EI`, then `1` while the next instruction runs. `0` means idle.
+    ei_delay: u8,
 }
 
 impl Z80 {
@@ -57,6 +63,89 @@ impl Z80 {
             im: 0,
             halted: false,
             opcode: 0,
+            nmi_line: false,
+            nmi_pending: false,
+            int_line: false,
+            data_bus: 0,
+            ei_delay: 0,
+        }
+    }
+
+    /// Level of the NMI line. A rising edge stays pending until an instruction accepts it.
+    pub fn set_nmi(&mut self, active: bool) {
+        if active && !self.nmi_line {
+            self.nmi_pending = true;
+        }
+        self.nmi_line = active;
+    }
+
+    /// Level of the maskable INT line.
+    pub fn set_int(&mut self, active: bool) {
+        self.int_line = active;
+    }
+
+    /// Data-bus byte sampled when a maskable interrupt is accepted.
+    pub fn set_data_bus(&mut self, value: u8) {
+        self.data_bus = value;
+    }
+
+    fn take_interrupt(&mut self) -> Option<u32> {
+        if self.nmi_pending {
+            self.nmi_pending = false;
+            return Some(self.service_nmi());
+        }
+        if self.int_line && self.iff1 {
+            return Some(self.service_int());
+        }
+        None
+    }
+
+    fn service_nmi(&mut self) -> u32 {
+        self.halted = false;
+        self.ei_delay = 0;
+        self.iff2 = self.iff1;
+        self.iff1 = false;
+        self.bump_r();
+        self.push_word(self.pc);
+        self.pc = 0x0066;
+        11
+    }
+
+    fn service_int(&mut self) -> u32 {
+        self.halted = false;
+        self.ei_delay = 0;
+        self.iff1 = false;
+        self.iff2 = false;
+        self.bump_r();
+        match self.im {
+            0 => {
+                let opcode = self.data_bus;
+                self.opcode = opcode;
+                dispatch::PRIMARY[usize::from(opcode)](self)
+            }
+            2 => {
+                self.push_word(self.pc);
+                let address = (u16::from(self.i) << 8) | u16::from(self.data_bus);
+                let low = self.read_byte(address);
+                let high = self.read_byte(address.wrapping_add(1));
+                self.pc = u16::from(low) | (u16::from(high) << 8);
+                19
+            }
+            _ => {
+                self.push_word(self.pc);
+                self.pc = 0x0038;
+                13
+            }
+        }
+    }
+
+    fn finish_ei(&mut self) {
+        if self.ei_delay == 1 {
+            self.iff1 = true;
+            self.iff2 = true;
+            self.ei_delay = 0;
+        } else if self.ei_delay == 2 {
+            self.ei_delay = 1;
         }
     }
 
@@ -228,25 +317,37 @@ impl Default for Z80 {
 
 impl Cpu for Z80 {
     fn reset(&mut self) {
+        let nmi_line = self.nmi_line;
+        let int_line = self.int_line;
+        let data_bus = self.data_bus;
         *self = Self {
             bus: self.bus.clone(),
             pages: crate::cpu::PageTable::new(),
+            nmi_line,
+            int_line,
+            data_bus,
             ..Self::new()
         };
         self.update_page_table();
     }
 
     fn step(&mut self) -> u32 {
-        if self.halted {
+        if let Some(cycles) = self.take_interrupt() {
+            return cycles;
+        }
+        let cycles = if self.halted {
             let _opcode = self.read_byte(self.pc);
             self.bump_r();
-            return 4;
-        }
-        let opcode = self.read_byte(self.pc);
-        self.bump_r();
-        self.pc = self.pc.wrapping_add(1);
-        self.opcode = opcode;
-        dispatch::PRIMARY[usize::from(opcode)](self)
+            4
+        } else {
+            let opcode = self.read_byte(self.pc);
+            self.bump_r();
+            self.pc = self.pc.wrapping_add(1);
+            self.opcode = opcode;
+            dispatch::PRIMARY[usize::from(opcode)](self)
+        };
+        self.finish_ei();
+        cycles
     }
 
     fn halted(&self) -> bool {
@@ -369,6 +470,18 @@ mod dispatch {
 
     pub(crate) fn halt(cpu: &mut Z80) -> u32 {
         cpu.halted = true;
+        4
+    }
+
+    pub(crate) fn di(cpu: &mut Z80) -> u32 {
+        cpu.iff1 = false;
+        cpu.iff2 = false;
+        cpu.ei_delay = 0;
+        4
+    }
+
+    pub(crate) fn ei(cpu: &mut Z80) -> u32 {
+        cpu.ei_delay = 2;
         4
     }
 
@@ -1655,6 +1768,8 @@ mod dispatch {
         handlers[0xCB] = cb;
         handlers[0xDD] = dd;
         handlers[0xED] = ed;
+        handlers[0xF3] = di;
+        handlers[0xFB] = ei;
         handlers[0xFD] = fd;
         handlers
     }
@@ -2017,6 +2132,10 @@ mod tests {
                 dispatch::dd
             } else if opcode == 0xED {
                 dispatch::ed
+            } else if opcode == 0xF3 {
+                dispatch::di
+            } else if opcode == 0xFB {
+                dispatch::ei
             } else if opcode == 0xFD {
                 dispatch::fd
             } else if dispatch::is_control(opcode as u8) {
@@ -3944,5 +4063,150 @@ mod tests {
         assert_eq!(bus.borrow_mut().read(0x0200), 0x01);
         assert_eq!(cpu.hl, 0x0001);
         assert_eq!(value(&cpu, "F"), 0xFF);
+    }
+
+    #[test]
+    fn ei_enables_interrupts_after_the_following_instruction() {
+        let (mut cpu, bus, cycles) = step_bytes(&[0xFB, 0x3C, 0x00], |cpu| {
+            cpu.af = 0x1000;
+            cpu.im = 1;
+            cpu.sp = 0x0300;
+            cpu.set_int(true);
+        });
+        assert_eq!(cycles, 4);
+        assert!(!cpu.iff1);
+        assert!(!cpu.iff2);
+
+        let cycles = cpu.step();
+        assert_eq!(cycles, 4);
+        assert_eq!(value(&cpu, "A"), 0x11);
+        assert!(cpu.iff1);
+        assert!(cpu.iff2);
+        assert_eq!(cpu.pc, 2);
+
+        let cycles = cpu.step();
+        assert_eq!(cycles, 13);
+        assert_eq!(cpu.pc, 0x0038);
+        assert!(!cpu.iff1);
+        assert!(!cpu.iff2);
+        assert_eq!(cpu.sp, 0x02FE);
+        assert_eq!(bus.borrow_mut().read(0x02FE), 0x02);
+        assert_eq!(bus.borrow_mut().read(0x02FF), 0x00);
+
+        let (mut cpu, _, cycles) = step_bytes(&[0xFB, 0xF3, 0x00], |cpu| {
+            cpu.set_int(true);
+            cpu.im = 1;
+        });
+        assert_eq!(cycles, 4);
+        let cycles = cpu.step();
+        assert_eq!(cycles, 4);
+        assert!(!cpu.iff1);
+        let cycles = cpu.step();
+        assert_eq!(cycles, 4);
+        assert_eq!(cpu.pc, 3);
+    }
+
+    #[test]
+    fn nmi_during_halt_pushes_the_instruction_after_halt() {
+        let (mut cpu, bus, cycles) = step_bytes(&[0x76, 0x3C], |cpu| {
+            cpu.iff1 = true;
+            cpu.iff2 = true;
+            cpu.sp = 0x0300;
+            cpu.write_byte(0x0066, 0x00);
+        });
+        assert_eq!(cycles, 4);
+        assert!(cpu.halted());
+        assert_eq!(cpu.pc, 1);
+
+        cpu.set_nmi(true);
+        let cycles = cpu.step();
+        assert_eq!(cycles, 11);
+        assert!(!cpu.halted());
+        assert_eq!(cpu.pc, 0x0066);
+        assert!(!cpu.iff1);
+        assert!(cpu.iff2);
+        assert_eq!(value(&cpu, "R"), 2);
+        assert_eq!(bus.borrow_mut().read(0x02FE), 0x01);
+        assert_eq!(bus.borrow_mut().read(0x02FF), 0x00);
+
+        let cycles = cpu.step();
+        assert_eq!(cycles, 4);
+        assert_eq!(cpu.pc, 0x0067);
+
+        cpu.set_nmi(false);
+        cpu.set_nmi(true);
+        let cycles = cpu.step();
+        assert_eq!(cycles, 11);
+        assert_eq!(cpu.pc, 0x0066);
+        assert_eq!(cpu.sp, 0x02FC);
+        assert_eq!(bus.borrow_mut().read(0x02FC), 0x67);
+    }
+
+    #[test]
+    fn maskable_interrupts_follow_the_mode_and_yield_to_nmi() {
+        let (cpu, bus, cycles) = step_bytes(&[0x3C], |cpu| {
+            cpu.af = 0x1000;
+            cpu.iff1 = true;
+            cpu.iff2 = true;
+            cpu.im = 1;
+            cpu.sp = 0x0300;
+            cpu.set_int(true);
+        });
+        assert_eq!(cycles, 13);
+        assert_eq!(value(&cpu, "A"), 0x10);
+        assert_eq!(cpu.pc, 0x0038);
+        assert_eq!(bus.borrow_mut().read(0x02FE), 0x00);
+        assert!(!cpu.iff1);
+
+        let (cpu, _, cycles) = step_bytes(&[0x00], |cpu| {
+            cpu.iff1 = true;
+            cpu.im = 0;
+            cpu.sp = 0x0300;
+            cpu.set_data_bus(0xFF);
+            cpu.set_int(true);
+        });
+        assert_eq!(cycles, 11);
+        assert_eq!(cpu.pc, 0x0038);
+
+        let (cpu, _, cycles) = step_bytes(&[0x00], |cpu| {
+            cpu.af = 0x1000;
+            cpu.iff1 = true;
+            cpu.im = 0;
+            cpu.set_data_bus(0x3C);
+            cpu.set_int(true);
+        });
+        assert_eq!(cycles, 4);
+        assert_eq!(value(&cpu, "A"), 0x11);
+        assert_eq!(cpu.pc, 0);
+
+        let (cpu, _, cycles) = step_bytes(&[0x00], |cpu| {
+            cpu.iff1 = true;
+            cpu.im = 2;
+            cpu.i = 0x01;
+            cpu.sp = 0x0300;
+            cpu.set_data_bus(0x80);
+            cpu.write_byte(0x0180, 0x34);
+            cpu.write_byte(0x0181, 0x12);
+            cpu.set_int(true);
+        });
+        assert_eq!(cycles, 19);
+        assert_eq!(cpu.pc, 0x1234);
+        assert!(!cpu.iff2);
+
+        let (cpu, _, cycles) = step_bytes(&[0x00], |cpu| {
+            cpu.iff1 = true;
+            cpu.im = 1;
+            cpu.set_int(true);
+            cpu.set_nmi(true);
+        });
+        assert_eq!(cycles, 11);
+        assert_eq!(cpu.pc, 0x0066);
+
+        let (cpu, _, cycles) = step_bytes(&[0x00], |cpu| {
+            cpu.im = 1;
+            cpu.set_int(true);
+        });
+        assert_eq!(cycles, 4);
+        assert_eq!(cpu.pc, 1);
     }
 }
