@@ -424,4 +424,41 @@ mod tests {
         keys.key_up(HostKey::A.id());
         assert_eq!(bus.read(0x3801), 0);
     }
+
+    #[test]
+    fn a_typed_at_is_unshifted_and_a_quote_holds_shift_until_both_rows_are_read() {
+        let mut keys = KeyMatrix::new();
+        let mut bus = Bus::new();
+        bus.attach_memory(0x3800, 0x3C00, keys.clone()).unwrap();
+        keys.typed_char('@');
+        assert_eq!(bus.read(0x3880), 0);
+        assert_eq!(bus.read(0x3801), 0x01);
+        assert_eq!(bus.read(0x3801), 0);
+
+        keys.typed_char('"');
+        assert_eq!(bus.read(0x3810), 0x04);
+        assert_eq!(bus.read(0x3880), 0x01);
+        assert_eq!(bus.read(0x3810), 0);
+        assert_eq!(bus.read(0x3880), 0);
+
+        keys.typed_char('a');
+        assert_eq!(bus.read(0x3880), 0);
+        assert_eq!(bus.read(0x3801), 0x02);
+        assert_eq!(bus.read(0x3801), 0);
+
+        keys.typed_char('\u{01}');
+        assert_eq!(bus.read(0x3801), 0x02);
+        assert_eq!(bus.read(0x3880), 0x04);
+        assert_eq!(bus.read(0x3801), 0);
+        assert_eq!(bus.read(0x3880), 0);
+
+        keys.key_down(HostKey::RightShift.id());
+        keys.key_down(HostKey::A.id());
+        assert_eq!(bus.read(0x3880), 0x02);
+        assert_eq!(bus.read(0x3801), 0x02);
+        keys.key_up(HostKey::RightShift.id());
+        keys.key_up(HostKey::A.id());
+        Device::reset(&mut keys);
+        assert_eq!(bus.read(0x3801), 0);
+    }
 }

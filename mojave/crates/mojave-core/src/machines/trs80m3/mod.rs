@@ -181,6 +181,26 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_at_is_unshifted_and_a_quote_holds_shift() {
+        let mut built = machine();
+        built.typed_char('@');
+        assert_eq!(built.bus().borrow_mut().read(0x3880), 0);
+        assert_eq!(built.bus().borrow_mut().read(0x3801), 0x01);
+        assert_eq!(built.bus().borrow_mut().read(0x3801), 0);
+        built.typed_char('"');
+        assert_eq!(built.bus().borrow_mut().read(0x3810), 0x04);
+        assert_eq!(built.bus().borrow_mut().read(0x3880), 0x01);
+        assert_eq!(built.bus().borrow_mut().read(0x3810), 0);
+        assert_eq!(built.bus().borrow_mut().read(0x3880), 0);
+        built.typed_char('a');
+        assert_eq!(built.bus().borrow_mut().read(0x3880), 0);
+        assert_eq!(built.bus().borrow_mut().read(0x3801), 0x02);
+        built.typed_char('\u{01}');
+        assert_eq!(built.bus().borrow_mut().read(0x3801), 0x02);
+        assert_eq!(built.bus().borrow_mut().read(0x3880), 0x04);
+    }
+
+    #[test]
     fn thirty_hz_asserts_int_only_while_mask_bit_2_is_set() {
         use crate::Cpu;
 

@@ -274,6 +274,11 @@ fn qt_host_key(code: u32) -> Option<HostKey> {
         0x0100_0014 => HostKey::Right,
         0x0100_0015 => HostKey::Down,
         0x0100_0020 => HostKey::Shift,
+        0x0100_0021 => HostKey::Control,
+        0x0100_0024 => HostKey::CapsLock,
+        0x0100_0030 => HostKey::F1,
+        0x0100_0031 => HostKey::F2,
+        0x0100_0032 => HostKey::F3,
         _ => return None,
     })
 }
@@ -590,6 +595,11 @@ mod tests {
         assert_eq!(super::host_key_from_qt(0x7E), HostKey::At.id());
         assert_eq!(super::host_key_from_qt(0x0100_0004), HostKey::Enter.id());
         assert_eq!(super::host_key_from_qt(0x0100_0020), HostKey::Shift.id());
+        assert_eq!(super::host_key_from_qt(0x0100_0021), HostKey::Control.id());
+        assert_eq!(super::host_key_from_qt(0x0100_0024), HostKey::CapsLock.id());
+        assert_eq!(super::host_key_from_qt(0x0100_0030), HostKey::F1.id());
+        assert_eq!(super::host_key_from_qt(0x0100_0031), HostKey::F2.id());
+        assert_eq!(super::host_key_from_qt(0x0100_0032), HostKey::F3.id());
     }
 
     #[test]

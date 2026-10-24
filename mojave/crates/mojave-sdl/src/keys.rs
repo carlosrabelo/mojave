@@ -114,7 +114,13 @@ fn host_key(code: Scancode) -> Option<HostKey> {
         Scancode::Slash => HostKey::Slash,
         Scancode::Grave => HostKey::At,
         Scancode::Return | Scancode::KpEnter => HostKey::Enter,
-        Scancode::LShift | Scancode::RShift => HostKey::Shift,
+        Scancode::LShift => HostKey::Shift,
+        Scancode::RShift => HostKey::RightShift,
+        Scancode::LCtrl | Scancode::RCtrl => HostKey::Control,
+        Scancode::CapsLock => HostKey::CapsLock,
+        Scancode::F1 => HostKey::F1,
+        Scancode::F2 => HostKey::F2,
+        Scancode::F3 => HostKey::F3,
         Scancode::Up => HostKey::Up,
         Scancode::Down => HostKey::Down,
         Scancode::Left => HostKey::Left,
@@ -312,6 +318,29 @@ mod tests {
             &key(Scancode::LCtrl, false)
         ));
         assert_eq!(model_i.bus().borrow_mut().read(0x3840), 0x27);
+        assert_eq!(model_i.bus().borrow_mut().read(0x3880), 0);
+
+        let mut model_iii = Registry::builtin()
+            .lookup("trs80m3")
+            .expect("preset")
+            .machine();
+        assert!(!take_event(
+            Some(&mut model_iii),
+            &key(Scancode::RShift, false)
+        ));
+        assert_eq!(model_iii.bus().borrow_mut().read(0x3880), 0x02);
+        assert!(!take_event(
+            Some(&mut model_iii),
+            &key(Scancode::LCtrl, false)
+        ));
+        assert_eq!(model_iii.bus().borrow_mut().read(0x3880), 0x06);
+        assert!(!take_event(
+            Some(&mut model_iii),
+            &key(Scancode::CapsLock, false)
+        ));
+        assert_eq!(model_iii.bus().borrow_mut().read(0x3880), 0x0E);
+        assert!(!take_event(Some(&mut model_iii), &key(Scancode::F1, false)));
+        assert_eq!(model_iii.bus().borrow_mut().read(0x3880), 0x1E);
     }
 
     #[test]
