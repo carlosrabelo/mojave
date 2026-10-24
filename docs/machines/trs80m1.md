@@ -53,4 +53,4 @@ A read of `0x3800 | (1 << row)` returns a byte with a bit set where that key is 
 | `0x3840` | ENTER CLEAR BREAK Up Down Left Right SPACE |
 | `0x3880` | SHIFT, then seven unused bits that read as 0 |
 
-There is no CONTROL key and no CAPS LOCK. The device stores which bits are down. Host wiring maps a host character to the chord of row bits, including SHIFT, and releases the chord after the guest has had one scan.
+There is no CONTROL key and no CAPS LOCK. The device stores which bits are down. Host wiring maps a host character to the Model I chord, including SHIFT when the legend shows it. `@` is the `@` key alone. `"` is SHIFT and `2`. A lowercase letter is that letter plus SHIFT. The guest read that covers the last row of the chord still returns those bits. The next read does not. A second character waits until that scan is finished.

@@ -1,6 +1,7 @@
 //! Model I keyboard matrix. Eight rows. No CONTROL key and no CAPS LOCK.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::{Device, HostKey, Keyboard};
@@ -8,8 +9,14 @@ use crate::{Device, HostKey, Keyboard};
 /// Bits that exist on each row. Row 3 is X Y Z. Row 7 is SHIFT.
 const LIVE: [u8; 8] = [0xFF, 0xFF, 0xFF, 0x07, 0xFF, 0xFF, 0xFF, 0x01];
 
+struct Chord {
+    rows: [u8; 8],
+    unseen: u8,
+}
+
 struct Rows {
     bits: [u8; 8],
+    typed: VecDeque<Chord>,
 }
 
 /// Stores which keys are down. A read ORs every selected row.
@@ -22,7 +29,10 @@ impl KeyMatrix {
     /// Every key up.
     pub fn new() -> Self {
         Self {
-            rows: Rc::new(RefCell::new(Rows { bits: [0; 8] })),
+            rows: Rc::new(RefCell::new(Rows {
+                bits: [0; 8],
+                typed: VecDeque::new(),
+            })),
         }
     }
 
@@ -118,7 +128,116 @@ impl Keyboard for KeyMatrix {
         self.set_down(row, bit, false);
     }
 
-    fn typed_char(&mut self, _ch: char) {}
+    fn typed_char(&mut self, ch: char) {
+        let Some(chord) = chord(ch) else {
+            return;
+        };
+        self.rows.borrow_mut().typed.push_back(chord);
+    }
+}
+
+/// Model I legend. `@` is the `@` key. `"` is SHIFT and `2`. A lowercase letter adds SHIFT.
+fn chord(ch: char) -> Option<Chord> {
+    let (key, shift) = legend(ch)?;
+    let (row, bit) = place(key);
+    let mut rows = [0u8; 8];
+    rows[usize::from(row)] |= 1u8 << bit;
+    if shift {
+        rows[7] |= 0x01;
+    }
+    let mut unseen = 0;
+    for (index, bits) in rows.iter().enumerate() {
+        if *bits != 0 {
+            unseen |= 1u8 << index;
+        }
+    }
+    Some(Chord { rows, unseen })
+}
+
+fn legend(ch: char) -> Option<(HostKey, bool)> {
+    if ch.is_ascii_uppercase() {
+        return Some((letter(ch), false));
+    }
+    if ch.is_ascii_lowercase() {
+        return Some((letter(ch.to_ascii_uppercase()), true));
+    }
+    if ch.is_ascii_digit() {
+        return Some((digit(ch), false));
+    }
+    Some(match ch {
+        '@' => (HostKey::At, false),
+        '`' => (HostKey::At, true),
+        ':' => (HostKey::Colon, false),
+        ';' => (HostKey::Semicolon, false),
+        ',' => (HostKey::Comma, false),
+        '-' => (HostKey::Minus, false),
+        '.' => (HostKey::Period, false),
+        '/' => (HostKey::Slash, false),
+        '*' => (HostKey::Colon, true),
+        '+' => (HostKey::Semicolon, true),
+        '<' => (HostKey::Comma, true),
+        '=' => (HostKey::Minus, true),
+        '>' => (HostKey::Period, true),
+        '?' => (HostKey::Slash, true),
+        '!' => (HostKey::Digit1, true),
+        '"' => (HostKey::Digit2, true),
+        '#' => (HostKey::Digit3, true),
+        '$' => (HostKey::Digit4, true),
+        '%' => (HostKey::Digit5, true),
+        '&' => (HostKey::Digit6, true),
+        '\'' => (HostKey::Digit7, true),
+        '(' => (HostKey::Digit8, true),
+        ')' => (HostKey::Digit9, true),
+        ' ' => (HostKey::Space, false),
+        '\r' | '\n' => (HostKey::Enter, false),
+        _ => return None,
+    })
+}
+
+fn letter(ch: char) -> HostKey {
+    match ch {
+        'A' => HostKey::A,
+        'B' => HostKey::B,
+        'C' => HostKey::C,
+        'D' => HostKey::D,
+        'E' => HostKey::E,
+        'F' => HostKey::F,
+        'G' => HostKey::G,
+        'H' => HostKey::H,
+        'I' => HostKey::I,
+        'J' => HostKey::J,
+        'K' => HostKey::K,
+        'L' => HostKey::L,
+        'M' => HostKey::M,
+        'N' => HostKey::N,
+        'O' => HostKey::O,
+        'P' => HostKey::P,
+        'Q' => HostKey::Q,
+        'R' => HostKey::R,
+        'S' => HostKey::S,
+        'T' => HostKey::T,
+        'U' => HostKey::U,
+        'V' => HostKey::V,
+        'W' => HostKey::W,
+        'X' => HostKey::X,
+        'Y' => HostKey::Y,
+        _ => HostKey::Z,
+    }
+}
+
+fn digit(ch: char) -> HostKey {
+    match ch {
+        '0' => HostKey::Digit0,
+        '1' => HostKey::Digit1,
+        '2' => HostKey::Digit2,
+        '3' => HostKey::Digit3,
+        '4' => HostKey::Digit4,
+        '5' => HostKey::Digit5,
+        '6' => HostKey::Digit6,
+        '7' => HostKey::Digit7,
+        '8' => HostKey::Digit8,
+        _ => HostKey::Digit9,
+    }
 }
 
 impl Default for KeyMatrix {
@@ -130,12 +249,23 @@ impl Default for KeyMatrix {
 impl Device for KeyMatrix {
     fn read(&mut self, address: u16) -> u8 {
         let select = address as u8;
-        let rows = self.rows.borrow();
+        let mut rows = self.rows.borrow_mut();
+        let typed = rows.typed.front().map(|chord| chord.rows);
         let mut value = 0;
         for row in 0..8 {
             if (select & (1 << row)) != 0 {
                 value |= rows.bits[row];
+                if let Some(typed) = typed {
+                    value |= typed[row];
+                }
             }
+        }
+        let scanned = rows.typed.front_mut().is_some_and(|chord| {
+            chord.unseen &= !select;
+            chord.unseen == 0
+        });
+        if scanned {
+            rows.typed.pop_front();
         }
         value
     }
@@ -143,7 +273,9 @@ impl Device for KeyMatrix {
     fn write(&mut self, _address: u16, _value: u8) {}
 
     fn reset(&mut self) {
-        self.rows.borrow_mut().bits = [0; 8];
+        let mut rows = self.rows.borrow_mut();
+        rows.bits = [0; 8];
+        rows.typed.clear();
     }
 
     fn is_read_only(&self) -> bool {
@@ -193,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn a_key_sets_bit_1_and_escape_is_break_and_a_typed_char_does_not() {
+    fn a_key_sets_bit_1_and_escape_is_break() {
         use crate::{HostKey, Keyboard};
 
         let mut keys = KeyMatrix::new();
@@ -213,9 +345,49 @@ mod tests {
         keys.key_up(HostKey::Clear.id());
         assert_eq!(bus.read(0x3840), 0);
         keys.key_down(0xFFFF);
-        keys.typed_char('A');
+        assert_eq!(bus.read(0x3801), 0);
+    }
+
+    #[test]
+    fn a_typed_at_is_unshifted_and_a_quote_holds_shift_until_both_rows_are_read() {
+        use crate::Keyboard;
+
+        let mut keys = KeyMatrix::new();
+        let mut bus = Bus::new();
+        bus.attach_memory(0x3800, 0x3C00, keys.clone()).unwrap();
         keys.typed_char('@');
+        assert_eq!(bus.read(0x3880), 0);
+        assert_eq!(bus.read(0x3801), 0x01);
+        assert_eq!(bus.read(0x3801), 0);
+
+        keys.typed_char('"');
+        assert_eq!(bus.read(0x3810), 0x04);
+        assert_eq!(bus.read(0x3810), 0x04);
+        assert_eq!(bus.read(0x3880), 0x01);
+        assert_eq!(bus.read(0x3810), 0);
+        assert_eq!(bus.read(0x3880), 0);
+
+        keys.typed_char('a');
+        keys.typed_char('B');
+        assert_eq!(bus.read(0x3801), 0x02);
+        assert_eq!(bus.read(0x3880), 0x01);
+        assert_eq!(bus.read(0x3801), 0x04);
         assert_eq!(bus.read(0x3801), 0);
         assert_eq!(bus.read(0x3880), 0);
+
+        keys.key_down(crate::HostKey::A.id());
+        keys.typed_char('!');
+        assert_eq!(bus.read(0x3801), 0x02);
+        assert_eq!(bus.read(0x3810), 0x02);
+        assert_eq!(bus.read(0x3880), 0x01);
+        assert_eq!(bus.read(0x3810), 0);
+        assert_eq!(bus.read(0x3801), 0x02);
+        keys.key_up(crate::HostKey::A.id());
+
+        keys.typed_char('[');
+        keys.typed_char('\n');
+        assert_eq!(bus.read(0x3840), 0x01);
+        Device::reset(&mut keys);
+        assert_eq!(bus.read(0x3840), 0);
     }
 }
