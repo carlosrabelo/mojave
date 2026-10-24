@@ -22,11 +22,11 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x3C00, 0x4000, Memory::new(0x400, false))
         .expect("vram");
-    machine.set_video(Video);
+    let ports = Ports::new();
+    machine.set_video(Video::new(ports.clone()));
     machine
         .attach_device(0x4000, 0, Memory::new(0xC000, false))
         .expect("ram");
-    let ports = Ports::new();
     let floppy = Floppy::new(ports.clone());
     machine
         .bus()
@@ -109,6 +109,41 @@ mod tests {
         assert_eq!(screen.get_pixel(3, 1), 0xFFFF_FFFF);
         assert_eq!(screen.get_pixel(0, 1), 0xFF00_0000);
         assert_ne!(screen.get_pixel(3, 1), screen.get_pixel(11, 1));
+    }
+
+    #[test]
+    fn port_ec_bit_2_draws_even_columns_at_double_width() {
+        use crate::ScreenRegistry;
+
+        let mut built = machine();
+        let mut screens = ScreenRegistry::new();
+        built.request_screen(&mut screens, Some("main"), 512, 192);
+        let bus = built.bus();
+        bus.borrow_mut().write(0x3C00, 0x41);
+        bus.borrow_mut().write(0x3C01, 0x81);
+        built.refresh();
+        {
+            let screen = built.screen().unwrap();
+            let screen = screen.borrow();
+            assert_eq!(screen.get_pixel(3, 1), 0xFFFF_FFFF);
+            assert_eq!(screen.get_pixel(8, 0), 0xFFFF_FFFF);
+        }
+        bus.borrow_mut().write_port(0x00EC, 0x04);
+        built.refresh();
+        {
+            let screen = built.screen().unwrap();
+            let screen = screen.borrow();
+            assert_eq!(screen.get_pixel(6, 1), 0xFFFF_FFFF);
+            assert_eq!(screen.get_pixel(7, 1), 0xFFFF_FFFF);
+            assert_eq!(screen.get_pixel(3, 1), 0xFF00_0000);
+            assert_eq!(screen.get_pixel(8, 0), 0xFF00_0000);
+        }
+        built.reset();
+        built.refresh();
+        let screen = built.screen().unwrap();
+        let screen = screen.borrow();
+        assert_eq!(screen.get_pixel(3, 1), 0xFFFF_FFFF);
+        assert_eq!(screen.get_pixel(8, 0), 0xFFFF_FFFF);
     }
 
     #[test]
