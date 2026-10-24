@@ -1,6 +1,6 @@
 //! TRS-80 Model I Level II. 12 KiB of ROM, video RAM, and 16 KiB of RAM.
 
-use crate::devices::trs80m1::{PortFf, Printer, Video};
+use crate::devices::trs80m1::{KeyMatrix, PortFf, Printer, Video};
 use crate::{Cpu, Machine, Memory, Z80};
 
 /// Level II machine. ROM ignores guest writes. RAM covers `0x4000`–`0x8000`.
@@ -14,6 +14,9 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x37E8, 0x37E9, Printer::new())
         .expect("printer");
+    machine
+        .attach_device(0x3800, 0x3C00, KeyMatrix::new())
+        .expect("keyboard");
     machine
         .attach_device(0x3C00, 0x4000, Memory::new(0x400, false))
         .expect("vram");
@@ -57,6 +60,11 @@ mod tests {
         assert_eq!(bus.borrow_mut().read(0x37E8), 0x3F);
         assert_eq!(bus.borrow_mut().read(0x37E7), 0xFF);
         assert_eq!(bus.borrow_mut().read(0x37E9), 0xFF);
+        assert_eq!(bus.borrow_mut().read(0x3801), 0);
+        bus.borrow_mut().write(0x3801, 0xFF);
+        assert_eq!(bus.borrow_mut().read(0x3801), 0);
+        assert_eq!(bus.borrow_mut().read(0x3901), 0);
+        assert_eq!(bus.borrow_mut().read(0x3BFF), 0);
         bus.borrow_mut().write(0x8000, 0x99);
         assert_eq!(bus.borrow_mut().read(0x8000), 0xFF);
     }
