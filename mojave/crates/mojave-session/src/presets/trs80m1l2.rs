@@ -50,4 +50,12 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn trs80m1l2_reports_a_clock_of_1774080_hz() {
+        let preset = Registry::builtin().lookup("trs80m1l2").copied().unwrap();
+        assert_eq!(preset.id, "trs80m1l2");
+        assert_eq!(preset.guest_cpu_clock_hz, 1_774_080);
+        assert_eq!(preset.machine().guest_cpu_clock_hz(), 1_774_080);
+    }
 }
