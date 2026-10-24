@@ -2,3 +2,4 @@
 
 pub mod trs80m1l1;
 pub mod trs80m1l2;
+pub mod trs80m3;
