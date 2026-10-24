@@ -11,6 +11,6 @@ name = "mojave-sdl"
 path = "src/main.rs"
 
 [dependencies]
-mojave-cli = { path = "../mojave-cli" }
 mojave-core = { path = "../mojave-core" }
+mojave-session = { path = "../mojave-session" }
 sdl2 = "0.37"

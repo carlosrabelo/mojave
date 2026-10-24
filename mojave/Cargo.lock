@@ -189,6 +189,7 @@ name = "mojave-cli"
 version = "0.1.0"
 dependencies = [
  "mojave-core",
+ "mojave-session",
 ]
 
 [[package]]
@@ -201,8 +202,8 @@ version = "0.1.0"
 dependencies = [
  "cxx",
  "cxx-build",
- "mojave-cli",
  "mojave-core",
+ "mojave-session",
  "pkg-config",
 ]
 
@@ -210,9 +211,16 @@ dependencies = [
 name = "mojave-sdl"
 version = "0.1.0"
 dependencies = [
- "mojave-cli",
  "mojave-core",
+ "mojave-session",
  "sdl2",
+]
+
+[[package]]
+name = "mojave-session"
+version = "0.1.0"
+dependencies = [
+ "mojave-core",
 ]
 
 [[package]]

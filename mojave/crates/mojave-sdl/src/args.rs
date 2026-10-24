@@ -2,9 +2,9 @@
 
 use std::io::Write;
 
-use mojave_cli::Registry;
 use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
 use mojave_core::{Cpu, Machine, ScreenRegistry};
+use mojave_session::Registry;
 
 use crate::present::{Limit, Shown, show};
 

@@ -4,9 +4,9 @@
 
 use std::io::Write;
 
-use mojave_cli::{Clock, Contract, DEFAULT_FRAME_HZ, Registry, step_for_frame};
 use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
 use mojave_core::{Cpu, Machine, ScreenRegistry, SharedFramebuffer};
+use mojave_session::{Clock, Contract, DEFAULT_FRAME_HZ, Registry, step_for_frame};
 
 #[allow(dead_code)]
 #[cxx::bridge(namespace = "mojave_qt")]
@@ -236,9 +236,9 @@ fn parse(args: &[String]) -> Option<Options> {
 mod tests {
     use std::cell::RefCell;
 
-    use mojave_cli::{Contract, Registry};
     use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
     use mojave_core::{Cpu, Framebuffer, Keyboard, Machine, SharedBus, Video};
+    use mojave_session::{Contract, Registry};
 
     use super::{USAGE, open_offscreen, run};
 

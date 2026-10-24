@@ -11,9 +11,9 @@ pub use args::run;
 
 #[cfg(test)]
 mod tests {
-    use mojave_cli::{AddressRange, Contract, Registry};
     use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
     use mojave_core::{Cpu, Framebuffer, Machine, SharedBus, Video};
+    use mojave_session::{AddressRange, Contract, Registry};
 
     use crate::args::run_session;
     use crate::present::Limit;

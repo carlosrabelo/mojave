@@ -7,8 +7,7 @@
 use std::io::Write;
 
 use mojave_core::Tty;
-
-use crate::{LoadAt, Loads, Registry, Roms, parse_load_bin, resolve_load_at, run_loaded};
+use mojave_session::{LoadAt, Loads, Registry, Roms, parse_load_bin, resolve_load_at, run_loaded};
 
 const USAGE: &str = "\
 Usage: mojave [--machine ID] [--load-bin PATH[@ADDR]] [--dump-reg] [--dump-mem START END] [--help]

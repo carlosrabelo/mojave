@@ -48,9 +48,13 @@ make run-qt -- --help
 ## Project Layout
 
 ```
-mojave/crates/mojave-core/src/    # Guest core library
-.make/                           # Scripts the root Makefile calls
-specs/                           # Behavior specs
+mojave/crates/mojave-core/src/       # Guest core library
+mojave/crates/mojave-session/src/    # Registry, loader, clock, frame runner
+mojave/crates/mojave-cli/src/        # Headless frontend
+mojave/crates/mojave-sdl/src/        # SDL frontend
+mojave/crates/mojave-qt/src/         # Qt frontend
+.make/                               # Scripts the root Makefile calls
+specs/                               # Behavior specs
 ```
 
 ## Development

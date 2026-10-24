@@ -1,0 +1,9 @@
+[package]
+name = "mojave-session"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Registry, loader, clock, and frame runner shared by Mojave frontends."
+
+[dependencies]
+mojave-core = { path = "../mojave-core" }

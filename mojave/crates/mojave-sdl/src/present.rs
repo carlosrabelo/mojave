@@ -1,7 +1,7 @@
 //! One SDL window on screen `main`.
 
-use mojave_cli::{Clock, DEFAULT_FRAME_HZ, step_for_frame};
 use mojave_core::{Cpu, DirtyRect, Framebuffer, Machine, SharedFramebuffer};
+use mojave_session::{Clock, DEFAULT_FRAME_HZ, step_for_frame};
 use sdl2::pixels::PixelFormatEnum;
 use sdl2::rect::Rect;
 use sdl2::render::{Canvas, Texture};

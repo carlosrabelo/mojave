@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 autobins = false
-description = "Headless loader and session for the Mojave emulator."
+description = "Headless frontend for the Mojave emulator."
 
 [[bin]]
 name = "mojave"
@@ -12,3 +12,4 @@ path = "src/main.rs"
 
 [dependencies]
 mojave-core = { path = "../mojave-core" }
+mojave-session = { path = "../mojave-session" }

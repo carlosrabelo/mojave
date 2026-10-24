@@ -5,4 +5,5 @@ members = [
     "crates/mojave-core",
     "crates/mojave-qt",
     "crates/mojave-sdl",
+    "crates/mojave-session",
 ]
