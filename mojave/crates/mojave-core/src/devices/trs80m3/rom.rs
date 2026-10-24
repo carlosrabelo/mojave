@@ -1,0 +1,185 @@
+//! 14 KiB ROM with the 16-byte latch window punched in at `0x37E0`.
+
+use crate::Device;
+
+const SIZE: usize = 0x3800;
+const PAGE: usize = 0x0400;
+const READY: u8 = 0x3F;
+const BUSY: u8 = 0xBF;
+
+/// Read-only ROM image. Used latch offsets overlay that image.
+pub struct Rom {
+    data: Vec<u8>,
+    select: u8,
+    drive0: u8,
+    cassette: u8,
+    printer: u8,
+    printer_busy: bool,
+    command: u8,
+    track: u8,
+    sector: u8,
+    disk: u8,
+}
+
+impl Rom {
+    /// 14 KiB of zeroed ROM. Latches idle.
+    pub fn new() -> Self {
+        Self {
+            data: vec![0; SIZE],
+            select: 0,
+            drive0: 0,
+            cassette: 0,
+            printer: 0,
+            printer_busy: false,
+            command: 0,
+            track: 0,
+            sector: 0,
+            disk: 0,
+        }
+    }
+
+    /// Set the printer busy flag. A guest write does not change it.
+    pub fn set_busy(&mut self, busy: bool) {
+        self.printer_busy = busy;
+    }
+
+    /// Last byte written to a write-only latch, when that offset is used.
+    #[cfg(test)]
+    pub fn stored(&self, address: u16) -> Option<u8> {
+        match address {
+            0x37E1 => Some(self.drive0),
+            0x37E4 => Some(self.cassette),
+            0x37EC => Some(self.command),
+            _ => None,
+        }
+    }
+}
+
+impl Default for Rom {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Device for Rom {
+    fn read(&mut self, address: u16) -> u8 {
+        match address {
+            0x37E0 => self.select,
+            0x37E1 | 0x37E4 | 0x37EC => 0xFF,
+            0x37E8 => {
+                if self.printer_busy {
+                    BUSY
+                } else {
+                    READY
+                }
+            }
+            0x37E9 => self.printer,
+            0x37ED => self.track,
+            0x37EE => self.sector,
+            0x37EF => self.disk,
+            _ => self.data.get(usize::from(address)).copied().unwrap_or(0),
+        }
+    }
+
+    fn write(&mut self, address: u16, value: u8) {
+        match address {
+            0x37E0 => self.select = value,
+            0x37E1 => self.drive0 = value,
+            0x37E4 => self.cassette = value,
+            0x37E8 | 0x37E9 => self.printer = value,
+            0x37EC => self.command = value,
+            0x37ED => self.track = value,
+            0x37EE => self.sector = value,
+            0x37EF => self.disk = value,
+            _ => {}
+        }
+    }
+
+    fn load(&mut self, offset: u16, bytes: &[u8]) {
+        let offset = usize::from(offset);
+        if offset >= self.data.len() {
+            return;
+        }
+        let end = offset.saturating_add(bytes.len()).min(self.data.len());
+        let count = end - offset;
+        self.data[offset..end].copy_from_slice(&bytes[..count]);
+    }
+
+    fn reset(&mut self) {
+        self.select = 0;
+        self.drive0 = 0;
+        self.cassette = 0;
+        self.printer = 0;
+        self.printer_busy = false;
+        self.command = 0;
+        self.track = 0;
+        self.sector = 0;
+        self.disk = 0;
+    }
+
+    fn direct_pointer(&mut self, offset: usize) -> *mut u8 {
+        if offset >= SIZE - PAGE {
+            return std::ptr::null_mut();
+        }
+        self.data.as_mut_ptr().wrapping_add(offset)
+    }
+
+    fn is_read_only(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Device;
+
+    use super::Rom;
+
+    #[test]
+    fn unused_window_offset_returns_the_loaded_rom_byte() {
+        let mut rom = Rom::new();
+        let mut image = vec![0; super::SIZE];
+        image[0x37E2] = 0x5A;
+        image[0x37E8] = 0x99;
+        rom.load(0, &image);
+        assert_eq!(rom.read(0x37E2), 0x5A);
+        rom.write(0x37E2, 0x00);
+        assert_eq!(rom.read(0x37E2), 0x5A);
+        assert_eq!(rom.read(0x37E8), 0x3F);
+    }
+
+    #[test]
+    fn used_latches_store_and_stay_idle() {
+        let mut rom = Rom::new();
+        assert_eq!(rom.read(0x37E0), 0);
+        rom.write(0x37E0, 0x12);
+        assert_eq!(rom.read(0x37E0), 0x12);
+        rom.write(0x37E1, 0x33);
+        assert_eq!(rom.stored(0x37E1), Some(0x33));
+        assert_eq!(rom.read(0x37E1), 0xFF);
+        rom.write(0x37E4, 0x44);
+        assert_eq!(rom.stored(0x37E4), Some(0x44));
+        assert_eq!(rom.read(0x37E4), 0xFF);
+        rom.write(0x37EC, 0x55);
+        assert_eq!(rom.stored(0x37EC), Some(0x55));
+        assert_eq!(rom.read(0x37EC), 0xFF);
+        rom.write(0x37ED, 0x01);
+        rom.write(0x37EE, 0x02);
+        rom.write(0x37EF, 0x03);
+        assert_eq!(rom.read(0x37ED), 0x01);
+        assert_eq!(rom.read(0x37EE), 0x02);
+        assert_eq!(rom.read(0x37EF), 0x03);
+        rom.write(0x37E8, 0x41);
+        assert_eq!(rom.read(0x37E8), 0x3F);
+        assert_eq!(rom.read(0x37E9), 0x41);
+        rom.write(0x37E9, 0x22);
+        assert_eq!(rom.read(0x37E9), 0x22);
+        rom.set_busy(true);
+        assert_eq!(rom.read(0x37E8), 0xBF);
+        Device::reset(&mut rom);
+        assert_eq!(rom.read(0x37E0), 0);
+        assert_eq!(rom.read(0x37E8), 0x3F);
+        assert_eq!(rom.read(0x37E9), 0);
+        assert_eq!(rom.stored(0x37EC), Some(0));
+    }
+}

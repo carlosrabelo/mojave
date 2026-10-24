@@ -1,6 +1,6 @@
 //! TRS-80 Model III. 14 KiB of ROM with a latch window, video RAM, and 48 KiB of RAM.
 
-use crate::devices::trs80m3::Video;
+use crate::devices::trs80m3::{Rom, Video};
 use crate::{Cpu, Machine, Memory, Z80};
 
 /// Model III machine. ROM ignores guest writes. RAM covers `0x4000` through the end.
@@ -12,7 +12,7 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine.set_guest_cpu_clock_hz(2_027_520);
     machine.set_screen_size(512, 192);
     machine
-        .attach_device(0x0000, 0x3800, Memory::new(0x3800, true))
+        .attach_device(0x0000, 0x3800, Rom::new())
         .expect("rom");
     machine
         .attach_device(0x3C00, 0x4000, Memory::new(0x400, false))
@@ -50,6 +50,18 @@ mod tests {
         assert_eq!(bus.borrow_mut().read(0x37FF), 0xA5);
         bus.borrow_mut().write(0x37FF, 0x00);
         assert_eq!(bus.borrow_mut().read(0x37FF), 0xA5);
+        assert_eq!(bus.borrow_mut().read(0x37E8), 0x3F);
+        bus.borrow_mut().write(0x37E8, 0x55);
+        assert_eq!(bus.borrow_mut().read(0x37E8), 0x3F);
+        assert_eq!(bus.borrow_mut().read(0x37E9), 0x55);
+        bus.borrow_mut().write(0x37E0, 0x12);
+        assert_eq!(bus.borrow_mut().read(0x37E0), 0x12);
+        bus.borrow_mut().write(0x37E1, 0x33);
+        assert_eq!(bus.borrow_mut().read(0x37E1), 0xFF);
+        bus.borrow_mut().write(0x37EC, 0x01);
+        bus.borrow_mut().write(0x37ED, 0x02);
+        assert_eq!(bus.borrow_mut().read(0x37EC), 0xFF);
+        assert_eq!(bus.borrow_mut().read(0x37ED), 0x02);
         bus.borrow_mut().write(0x4000, 0x41);
         assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
         bus.borrow_mut().write(0xFFFF, 0x42);
