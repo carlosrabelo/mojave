@@ -1,6 +1,6 @@
 //! TRS-80 Model III. 14 KiB of ROM with a latch window, video RAM, and 48 KiB of RAM.
 
-use crate::devices::trs80m3::{Rom, Video};
+use crate::devices::trs80m3::{Ports, Rom, Video};
 use crate::{Cpu, Machine, Memory, Z80};
 
 /// Model III machine. ROM ignores guest writes. RAM covers `0x4000` through the end.
@@ -21,6 +21,13 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x4000, 0, Memory::new(0xC000, false))
         .expect("ram");
+    let ports = Ports::new();
+    machine
+        .bus()
+        .borrow_mut()
+        .attach_port(0x00E0, 0x00F0, true, ports.clone())
+        .expect("ports");
+    machine.add_owned_device(ports);
     machine
 }
 
@@ -88,5 +95,23 @@ mod tests {
         assert_eq!(screen.get_pixel(3, 1), 0xFFFF_FFFF);
         assert_eq!(screen.get_pixel(0, 1), 0xFF00_0000);
         assert_ne!(screen.get_pixel(3, 1), screen.get_pixel(11, 1));
+    }
+
+    #[test]
+    fn ports_e0_through_ef_decode_on_the_low_byte() {
+        let mut built = machine();
+        let bus = built.bus();
+        bus.borrow_mut().write(0x4000, 0x41);
+        bus.borrow_mut().write_port(0x00E0, 0x04);
+        assert_eq!(bus.borrow_mut().read_port(0x00E0), 0);
+        assert_eq!(bus.borrow_mut().read_port(0x01E0), 0);
+        bus.borrow_mut().write_port(0x00E4, 0xC0);
+        assert_eq!(bus.borrow_mut().read_port(0x00E4), 0xFF);
+        bus.borrow_mut().write_port(0x00EC, 0x0C);
+        assert_eq!(bus.borrow_mut().read_port(0x00EC), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x00F0), 0xFF);
+        assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
+        built.reset();
+        assert_eq!(bus.borrow_mut().read_port(0x00E0), 0);
     }
 }
