@@ -1,14 +1,20 @@
-//! TRS-80 Model I Level II. 12 KiB of ROM and 16 KiB of RAM.
+//! TRS-80 Model I Level II. 12 KiB of ROM, video RAM, and 16 KiB of RAM.
 
+use crate::devices::trs80m1::Video;
 use crate::{Cpu, Machine, Memory, Z80};
 
 /// Level II machine. ROM ignores guest writes. RAM covers `0x4000`–`0x8000`.
 pub fn machine() -> Machine<Box<dyn Cpu>> {
     let mut machine = Machine::new(Box::new(Z80::new()) as Box<dyn Cpu>);
     machine.set_guest_cpu_clock_hz(1_774_080);
+    machine.set_screen_size(384, 192);
     machine
         .attach_device(0x0000, 0x3000, Memory::new(0x3000, true))
         .expect("rom");
+    machine
+        .attach_device(0x3C00, 0x4000, Memory::new(0x400, false))
+        .expect("vram");
+    machine.set_video(Video);
     machine
         .attach_device(0x4000, 0x8000, Memory::new(0x4000, false))
         .expect("ram");
@@ -39,5 +45,21 @@ mod tests {
         assert_eq!(bus.borrow_mut().read(0x37E8), 0xFF);
         bus.borrow_mut().write(0x8000, 0x99);
         assert_eq!(bus.borrow_mut().read(0x8000), 0xFF);
+    }
+
+    #[test]
+    fn a_vram_byte_paints_the_family_glyph_for_a() {
+        use crate::ScreenRegistry;
+
+        let mut built = machine();
+        assert_eq!(built.screen_size(), Some((384, 192)));
+        let mut screens = ScreenRegistry::new();
+        built.request_screen(&mut screens, Some("main"), 384, 192);
+        built.bus().borrow_mut().write(0x3C00, 0x41);
+        built.refresh();
+        let screen = built.screen().unwrap();
+        let screen = screen.borrow();
+        assert_eq!(screen.get_pixel(3, 1), 0xFFFF_FFFF);
+        assert_eq!(screen.get_pixel(0, 1), 0xFF00_0000);
     }
 }
