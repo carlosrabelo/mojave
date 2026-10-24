@@ -649,6 +649,12 @@ mod tests {
         machine
     }
 
+    fn level_ii_with_a() -> Machine<Box<dyn Cpu>> {
+        let machine = mojave_core::machines::trs80m1l2::machine();
+        machine.bus().borrow_mut().write(0x3C00, 0x41);
+        machine
+    }
+
     #[test]
     fn the_level_i_frame_is_384_by_192_and_paints_a() {
         let _window = one_window();
@@ -659,6 +665,27 @@ mod tests {
             rom: None,
             ram: None,
             factory: level_i_with_a,
+        };
+        let mut shell = open_offscreen(Registry::new(vec![contract]));
+        assert!(!shell.is_null());
+        shell.pin_mut().present();
+        assert!(shell.pin_mut().select_machine("fixture"));
+        assert_eq!((shell.widget_width(), shell.widget_height()), (384, 192));
+        shell.pin_mut().tick();
+        assert_eq!(shell.widget_pixel(3, 1), 0xFFFF_FFFF);
+        assert_eq!(shell.widget_pixel(0, 1), 0xFF00_0000);
+    }
+
+    #[test]
+    fn the_level_ii_frame_is_384_by_192_and_paints_a() {
+        let _window = one_window();
+        let contract = Contract {
+            id: "fixture",
+            guest_cpu_clock_hz: 0,
+            default_load: 0,
+            rom: None,
+            ram: None,
+            factory: level_ii_with_a,
         };
         let mut shell = open_offscreen(Registry::new(vec![contract]));
         assert!(!shell.is_null());

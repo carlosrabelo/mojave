@@ -148,4 +148,37 @@ mod tests {
         machine.bus().borrow_mut().write(0x3C00, 0x41);
         machine
     }
+
+    fn level_ii_with_a() -> Machine<Box<dyn Cpu>> {
+        let machine = mojave_core::machines::trs80m1l2::machine();
+        machine.bus().borrow_mut().write(0x3C00, 0x41);
+        machine
+    }
+
+    #[test]
+    fn the_level_ii_frame_is_384_by_192_and_paints_a() {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let contract = Contract {
+            id: "level-ii",
+            guest_cpu_clock_hz: 0,
+            default_load: 0,
+            rom: None::<AddressRange>,
+            ram: None,
+            factory: level_ii_with_a,
+        };
+        let (status, shown) = run_session(
+            ["--machine", "level-ii", "--scale", "1"],
+            &Registry::new(vec![contract]),
+            Limit::Frames(1),
+            Some("dummy"),
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(status, 0, "{}", String::from_utf8_lossy(&stderr));
+        let shown = shown.expect("level ii frame");
+        assert_eq!((shown.client_width, shown.client_height), (384, 192));
+        assert_eq!(shown.pixel_3_1, 0xFFFF_FFFF);
+        assert_eq!(shown.first_pixel, 0xFF00_0000);
+    }
 }
