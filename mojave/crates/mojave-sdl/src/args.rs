@@ -66,6 +66,10 @@ pub(crate) fn run_session(
         let _ = write!(stderr, "{USAGE}");
         return (1, None);
     };
+    if !options.loads.is_empty() && options.machine.is_none() {
+        let _ = write!(stderr, "{USAGE}");
+        return (1, None);
+    }
     if options.vsd {
         return show_snow(options.scale, limit, video_driver, stderr);
     }
@@ -221,5 +225,11 @@ mod tests {
             invoke(&["--machine", "trs80m1l1", "--load-bin", "/no/such/file"]);
         assert_eq!(status, 1);
         assert!(stderr.contains("failed to read /no/such/file"));
+        let (status, _, stderr) = invoke(&["--load-bin", "trs80m1l1"]);
+        assert_eq!(status, 1);
+        assert_eq!(stderr, USAGE);
+        let (status, _, stderr) = invoke(&["--vsd", "--load-bin", "trs80m1l1"]);
+        assert_eq!(status, 1);
+        assert_eq!(stderr, USAGE);
     }
 }

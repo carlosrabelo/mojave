@@ -6,11 +6,20 @@ use std::io::Write;
 
 use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
 use mojave_core::{Cpu, HostKey, Machine, ScreenRegistry, SharedFramebuffer};
-use mojave_session::{Clock, Contract, DEFAULT_FRAME_HZ, Registry, step_for_frame};
+use mojave_session::{
+    Clock, Contract, DEFAULT_FRAME_HZ, Registry, Roms, apply_load_bins_for, step_for_frame,
+};
 
 #[allow(dead_code)]
 #[cxx::bridge(namespace = "mojave_qt")]
 mod ffi {
+    struct FitRect {
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    }
+
     extern "Rust" {
         type Host;
 
@@ -26,6 +35,7 @@ mod ffi {
         fn start_machine(self: &mut Host, id: &str) -> bool;
         fn frame(self: &mut Host);
         fn host_key_from_qt(code: u32) -> u16;
+        fn fit_framebuffer(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> FitRect;
     }
 
     unsafe extern "C++" {
@@ -39,6 +49,7 @@ mod ffi {
         fn widget_width(self: &Shell) -> u32;
         fn widget_height(self: &Shell) -> u32;
         fn widget_pixel(self: &Shell, x: u32, y: u32) -> u32;
+        fn resize_widget(self: Pin<&mut Shell>, width: u32, height: u32);
         fn press_key(self: Pin<&mut Shell>, key: u16, text: &str);
         fn release_key(self: Pin<&mut Shell>, key: u16);
         fn press_f12(self: Pin<&mut Shell>);
@@ -49,11 +60,39 @@ mod ffi {
     }
 }
 
-const USAGE: &str = "\
-Usage: mojave-qt [--machine ID] [--help]
+/// Largest rectangle that fits `src` inside `dst` without changing aspect ratio.
+fn fit_framebuffer(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> ffi::FitRect {
+    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
+        return ffi::FitRect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        };
+    }
+    let src_w = u64::from(src_w);
+    let src_h = u64::from(src_h);
+    let dst_w = u64::from(dst_w);
+    let dst_h = u64::from(dst_h);
+    let (width, height) = if dst_w.saturating_mul(src_h) <= dst_h.saturating_mul(src_w) {
+        (dst_w, dst_w * src_h / src_w)
+    } else {
+        (dst_h * src_w / src_h, dst_h)
+    };
+    ffi::FitRect {
+        x: u32::try_from((dst_w - width) / 2).unwrap_or(0),
+        y: u32::try_from((dst_h - height) / 2).unwrap_or(0),
+        width: u32::try_from(width).unwrap_or(0),
+        height: u32::try_from(height).unwrap_or(0),
+    }
+}
 
---machine ID    Start this preset. Otherwise the window shows snow.
---help          Print this usage and exit.
+const USAGE: &str = "\
+Usage: mojave-qt [--machine ID] [--load-bin PATH[@ADDR]] [--help]
+
+--machine ID           Start this preset. Otherwise the window shows snow.
+--load-bin PATH[@ADDR] Load a file at a hex address. Repeatable.
+--help                 Print this usage and exit.
 ";
 
 struct Host {
@@ -161,6 +200,18 @@ impl Host {
         self.machine = Some(machine);
     }
 
+    fn load_bins(
+        &mut self,
+        specs: &[&str],
+        roms: &Roms,
+        contract: &Contract,
+    ) -> Result<(), mojave_session::LoadError> {
+        let Some(machine) = &mut self.machine else {
+            return Ok(());
+        };
+        apply_load_bins_for(&mut machine.bus().borrow_mut(), specs, roms, contract)
+    }
+
     fn frame(&mut self) {
         if let Some(machine) = &mut self.machine {
             step_for_frame(machine, &mut self.clock, DEFAULT_FRAME_HZ, || false);
@@ -182,15 +233,17 @@ fn qt_host_key(code: u32) -> Option<HostKey> {
         return HostKey::from_id(HostKey::Digit0.id() + (code - 0x30) as u16);
     }
     Some(match code {
-        0x40 => HostKey::At,
-        0x3A => HostKey::Colon,
-        0x3B => HostKey::Semicolon,
-        0x2C => HostKey::Comma,
-        0x2D => HostKey::Minus,
-        0x2E => HostKey::Period,
-        0x2F => HostKey::Slash,
+        // Shifted US symbols still name the physical key, matching SDL scancodes.
+        0x21 | 0x23 | 0x24 | 0x25 | 0x5E | 0x26 | 0x2A | 0x28 | 0x29 | 0x40 => {
+            return shifted_digit(code);
+        }
+        0x3A | 0x3B | 0x00C7 => HostKey::Semicolon,
+        0x2C | 0x3C => HostKey::Comma,
+        0x2D | 0x5F => HostKey::Minus,
+        0x2E | 0x3E => HostKey::Period,
+        0x2F | 0x3F => HostKey::Slash,
         0x20 => HostKey::Space,
-        0x60 => HostKey::At,
+        0x60 | 0x7E => HostKey::At,
         0x0100_0000 | 0x0100_0008 => HostKey::Escape,
         0x0100_0003 => HostKey::Backspace,
         0x0100_0004 | 0x0100_0005 => HostKey::Enter,
@@ -200,6 +253,22 @@ fn qt_host_key(code: u32) -> Option<HostKey> {
         0x0100_0014 => HostKey::Right,
         0x0100_0015 => HostKey::Down,
         0x0100_0020 => HostKey::Shift,
+        _ => return None,
+    })
+}
+
+fn shifted_digit(code: u32) -> Option<HostKey> {
+    Some(match code {
+        0x21 => HostKey::Digit1,
+        0x40 => HostKey::Digit2,
+        0x23 => HostKey::Digit3,
+        0x24 => HostKey::Digit4,
+        0x25 => HostKey::Digit5,
+        0x5E => HostKey::Digit6,
+        0x26 => HostKey::Digit7,
+        0x2A => HostKey::Digit8,
+        0x28 => HostKey::Digit9,
+        0x29 => HostKey::Digit0,
         _ => return None,
     })
 }
@@ -215,6 +284,7 @@ fn rgba(color: u32) -> [u8; 4] {
 
 struct Options {
     machine: Option<String>,
+    loads: Vec<String>,
 }
 
 /// Parse `args` and open the shell. Returns the process exit code.
@@ -238,16 +308,35 @@ pub fn run(
         let _ = write!(stderr, "{USAGE}");
         return 1;
     };
-    let registry = Registry::builtin();
-    if let Some(id) = options.machine.as_deref()
-        && registry.lookup(id).is_none()
-    {
-        let _ = writeln!(stderr, "unknown machine '{id}'");
+    if !options.loads.is_empty() && options.machine.is_none() {
+        let _ = write!(stderr, "{USAGE}");
         return 1;
     }
+    let registry = Registry::builtin();
+    let contract = if let Some(id) = options.machine.as_deref() {
+        let Some(contract) = registry.lookup(id).copied() else {
+            let _ = writeln!(stderr, "unknown machine '{id}'");
+            return 1;
+        };
+        Some(contract)
+    } else {
+        None
+    };
     let mut host = Host::open(registry);
-    if let Some(id) = options.machine.as_deref() {
-        host.start_machine(id);
+    if let Some(contract) = contract {
+        host.install(contract);
+        let roms = match Roms::from_process() {
+            Ok(roms) => roms,
+            Err(err) => {
+                let _ = writeln!(stderr, "{err}");
+                return 1;
+            }
+        };
+        let specs: Vec<&str> = options.loads.iter().map(String::as_str).collect();
+        if let Err(err) = host.load_bins(&specs, &roms, &contract) {
+            let _ = writeln!(stderr, "{err}");
+            return 1;
+        }
     }
     let mut shell = ffi::open_shell(Box::new(host), false);
     if shell.is_null() {
@@ -265,17 +354,19 @@ pub(crate) fn open_offscreen(registry: Registry) -> cxx::UniquePtr<ffi::Shell> {
 
 fn parse(args: &[String]) -> Option<Options> {
     let mut machine = None;
+    let mut loads = Vec::new();
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
         index += 1;
         match arg {
             "--machine" => machine = Some(args.get(index)?.clone()),
+            "--load-bin" => loads.push(args.get(index)?.clone()),
             _ => return None,
         }
         index += 1;
     }
-    Some(Options { machine })
+    Some(Options { machine, loads })
 }
 
 #[cfg(test)]
@@ -285,9 +376,9 @@ mod tests {
 
     use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
     use mojave_core::{Cpu, Framebuffer, Keyboard, Machine, SharedBus, Video};
-    use mojave_session::{Contract, Registry};
+    use mojave_session::{Contract, Registry, Roms};
 
-    use super::{USAGE, open_offscreen, run};
+    use super::{Host, USAGE, open_offscreen, run};
 
     struct Idle {
         bus: Option<SharedBus>,
@@ -374,6 +465,31 @@ mod tests {
         let (status, _, stderr) = invoke(&["--machine", "missing"]);
         assert_eq!(status, 1);
         assert_eq!(stderr, "unknown machine 'missing'\n");
+        let (status, _, stderr) = invoke(&["--load-bin", "trs80m1l1"]);
+        assert_eq!(status, 1);
+        assert_eq!(stderr, USAGE);
+        let (status, _, stderr) =
+            invoke(&["--machine", "trs80m1l1", "--load-bin", "/no/such/file"]);
+        assert_eq!(status, 1);
+        assert!(stderr.contains("failed to read /no/such/file"));
+    }
+
+    #[test]
+    fn load_bin_writes_bytes_before_the_window_opens() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("mojave-qt-load-{}", std::process::id()));
+        std::fs::write(&path, [0xAA, 0xBB]).unwrap();
+        let contract = Registry::builtin().lookup("trs80m1l1").copied().unwrap();
+        let mut host = Host::open(Registry::builtin());
+        host.install(contract);
+        let arg = path.display().to_string();
+        host.load_bins(&[arg.as_str()], &Roms::empty(), &contract)
+            .unwrap();
+        let bus = host.machine.as_ref().unwrap().bus();
+        let mut bus = bus.borrow_mut();
+        assert_eq!(bus.read(0x0000), 0xAA);
+        assert_eq!(bus.read(0x0001), 0xBB);
+        let _removed = std::fs::remove_file(path);
     }
 
     fn one_window() -> MutexGuard<'static, ()> {
@@ -420,6 +536,39 @@ mod tests {
                 Edge::Up(mojave_core::HostKey::A.id())
             ]
         );
+
+        EDGES.with(|edges| edges.borrow_mut().clear());
+        shell.pin_mut().press_key(0x40, "@");
+        shell.pin_mut().release_key(0x40);
+        shell.pin_mut().press_key(0x60, "`");
+        shell.pin_mut().release_key(0x60);
+        let edges = EDGES.with(|edges| edges.borrow().clone());
+        assert_eq!(
+            edges,
+            vec![
+                Edge::Down(mojave_core::HostKey::Digit2.id()),
+                Edge::Up(mojave_core::HostKey::Digit2.id()),
+                Edge::Down(mojave_core::HostKey::At.id()),
+                Edge::Up(mojave_core::HostKey::At.id())
+            ]
+        );
+    }
+
+    #[test]
+    fn qt_keys_match_sdl_physical_keys() {
+        use mojave_core::HostKey;
+
+        assert_eq!(super::host_key_from_qt(0x41), HostKey::A.id());
+        assert_eq!(super::host_key_from_qt(0x32), HostKey::Digit2.id());
+        assert_eq!(super::host_key_from_qt(0x40), HostKey::Digit2.id());
+        assert_eq!(super::host_key_from_qt(0x21), HostKey::Digit1.id());
+        assert_eq!(super::host_key_from_qt(0x3A), HostKey::Semicolon.id());
+        assert_eq!(super::host_key_from_qt(0x3B), HostKey::Semicolon.id());
+        assert_eq!(super::host_key_from_qt(0x00C7), HostKey::Semicolon.id());
+        assert_eq!(super::host_key_from_qt(0x60), HostKey::At.id());
+        assert_eq!(super::host_key_from_qt(0x7E), HostKey::At.id());
+        assert_eq!(super::host_key_from_qt(0x0100_0004), HostKey::Enter.id());
+        assert_eq!(super::host_key_from_qt(0x0100_0020), HostKey::Shift.id());
     }
 
     #[test]
@@ -447,6 +596,51 @@ mod tests {
         assert!(shell.pin_mut().choose_reset());
         assert!(EDGES.with(|edges| edges.borrow().is_empty()));
         assert_eq!(RESETS.with(|resets| resets.get()), 2);
+    }
+
+    #[test]
+    fn fit_framebuffer_keeps_the_aspect_ratio() {
+        let same = super::fit_framebuffer(256, 192, 256, 192);
+        assert_eq!((same.x, same.y, same.width, same.height), (0, 0, 256, 192));
+        let double = super::fit_framebuffer(256, 192, 512, 384);
+        assert_eq!(
+            (double.x, double.y, double.width, double.height),
+            (0, 0, 512, 384)
+        );
+        let wide = super::fit_framebuffer(256, 192, 512, 192);
+        assert_eq!((wide.x, wide.y, wide.width, wide.height), (128, 0, 256, 192));
+        let tall = super::fit_framebuffer(384, 192, 384, 384);
+        assert_eq!((tall.x, tall.y, tall.width, tall.height), (0, 96, 384, 192));
+    }
+
+    #[test]
+    fn the_screen_scales_to_the_widget_without_changing_aspect() {
+        let _window = one_window();
+        let contract = Contract {
+            id: "fixture",
+            guest_cpu_clock_hz: 0,
+            default_load: 0,
+            rom: None,
+            ram: None,
+            factory,
+        };
+        let mut shell = open_offscreen(Registry::new(vec![contract]));
+        assert!(!shell.is_null());
+        shell.pin_mut().present();
+        let mut snow = Framebuffer::new(DEFAULT_WIDTH, DEFAULT_HEIGHT);
+        snow.fill_snow();
+
+        shell.pin_mut().resize_widget(512, 384);
+        assert_eq!((shell.widget_width(), shell.widget_height()), (512, 384));
+        assert_eq!(shell.widget_pixel(0, 0), snow.get_pixel(0, 0));
+        assert_eq!(shell.widget_pixel(1, 0), snow.get_pixel(0, 0));
+        assert_eq!(shell.widget_pixel(2, 0), snow.get_pixel(1, 0));
+
+        shell.pin_mut().resize_widget(512, 192);
+        assert_eq!((shell.widget_width(), shell.widget_height()), (512, 192));
+        assert_eq!(shell.widget_pixel(0, 0), 0xFF00_0000);
+        assert_eq!(shell.widget_pixel(128, 0), snow.get_pixel(0, 0));
+        assert_eq!(shell.widget_pixel(129, 0), snow.get_pixel(1, 0));
     }
 
     fn level_i_with_a() -> Machine<Box<dyn Cpu>> {

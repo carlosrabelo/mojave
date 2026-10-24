@@ -3,14 +3,19 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QEvent>
 #include <QImage>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QMainWindow>
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QRect>
+#include <QSizePolicy>
 #include <QString>
 #include <QTimer>
 
@@ -27,7 +32,18 @@ class ScreenWidget : public QWidget {
 public:
     ScreenWidget(mojave_qt::Host* host, QWidget* parent) : QWidget(parent), host(host) {
         setFocusPolicy(Qt::StrongFocus);
-        setFixedSize(static_cast<int>(host->width()), static_cast<int>(host->height()));
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        setAttribute(Qt::WA_InputMethodEnabled, false);
+        applyFramebufferSize();
+    }
+
+    void applyFramebufferSize() {
+        auto width = static_cast<int>(host->width());
+        auto height = static_cast<int>(host->height());
+        setMinimumSize(width, height);
+        if (this->width() < width || this->height() < height) {
+            resize(width, height);
+        }
     }
 
 protected:
@@ -37,27 +53,51 @@ protected:
         auto height = static_cast<int>(host->height());
         QImage image(
             bytes.data(), width, height, width * 4, QImage::Format_RGBA8888);
+        mojave_qt::FitRect dest = mojave_qt::fit_framebuffer(
+            host->width(),
+            host->height(),
+            static_cast<std::uint32_t>(this->width()),
+            static_cast<std::uint32_t>(this->height()));
         QPainter painter(this);
-        painter.drawImage(0, 0, image);
+        painter.fillRect(rect(), Qt::black);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        painter.drawImage(
+            QRect(
+                static_cast<int>(dest.x),
+                static_cast<int>(dest.y),
+                static_cast<int>(dest.width),
+                static_cast<int>(dest.height)),
+            image);
     }
+
+    void mousePressEvent(QMouseEvent* event) override {
+        setFocus(Qt::MouseFocusReason);
+        QWidget::mousePressEvent(event);
+    }
+
+    void inputMethodEvent(QInputMethodEvent*) override {}
 
     void keyPressEvent(QKeyEvent* event) override {
         if (event->key() == Qt::Key_F12) {
             if (!event->isAutoRepeat()) {
                 host->reset();
             }
+            event->accept();
             return;
         }
         if (!event->isAutoRepeat()) {
             deliver(event->key(), true);
         }
+        event->accept();
     }
 
     void keyReleaseEvent(QKeyEvent* event) override {
         if (event->key() == Qt::Key_F12 || event->isAutoRepeat()) {
+            event->accept();
             return;
         }
         deliver(event->key(), false);
+        event->accept();
     }
 
     void deliver(int key, bool down) {
@@ -76,6 +116,30 @@ private:
     mojave_qt::Host* host;
 };
 
+class ForwardKeys : public QObject {
+public:
+    ForwardKeys(ScreenWidget* screen, QObject* parent) : QObject(parent), screen(screen) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease) {
+            return QObject::eventFilter(watched, event);
+        }
+        if (QApplication::activePopupWidget() != nullptr || watched == screen) {
+            return false;
+        }
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (key->modifiers() & Qt::AltModifier) {
+            return false;
+        }
+        QApplication::sendEvent(screen, event);
+        return true;
+    }
+
+private:
+    ScreenWidget* screen;
+};
+
 }  // namespace
 
 namespace mojave_qt {
@@ -86,6 +150,7 @@ struct Shell::Inner {
 
     std::unique_ptr<QApplication> app;
     QMainWindow* window = nullptr;
+    QMdiSubWindow* sub = nullptr;
     ScreenWidget* screen = nullptr;
     rust::Box<Host> host;
 };
@@ -121,6 +186,17 @@ std::uint32_t Shell::widget_pixel(std::uint32_t x, std::uint32_t y) const {
         return 0;
     }
     return pack(image.pixel(static_cast<int>(x), static_cast<int>(y)));
+}
+
+void Shell::resize_widget(std::uint32_t width, std::uint32_t height) {
+    QSize contents(static_cast<int>(width), static_cast<int>(height));
+    if (inner->sub != nullptr) {
+        inner->sub->showNormal();
+        QSize extra = inner->sub->size() - inner->screen->size();
+        inner->sub->resize(contents + extra);
+    }
+    inner->screen->resize(contents);
+    inner->app->processEvents();
 }
 
 void Shell::press_key(std::uint16_t key, rust::Str text) {
@@ -160,9 +236,9 @@ bool Shell::choose_reset() {
 bool Shell::select_machine(rust::Str id) {
     bool started = inner->host->start_machine(id);
     if (started) {
-        inner->screen->setFixedSize(
-            static_cast<int>(inner->host->width()), static_cast<int>(inner->host->height()));
+        inner->screen->applyFramebufferSize();
         inner->screen->update();
+        inner->screen->setFocus(Qt::OtherFocusReason);
     }
     return started;
 }
@@ -175,6 +251,7 @@ void Shell::tick() {
 
 void Shell::exec() {
     inner->window->show();
+    inner->screen->setFocus(Qt::OtherFocusReason);
     while (inner->window->isVisible()) {
         inner->host->frame();
         inner->screen->update();
@@ -202,7 +279,20 @@ std::unique_ptr<Shell> open_shell(rust::Box<mojave_qt::Host> host, bool offscree
     auto* sub = mdi->addSubWindow(screen);
     sub->setWindowTitle("main");
     sub->setWindowFlags(sub->windowFlags() & ~Qt::WindowCloseButtonHint);
-    sub->show();
+    sub->setFocusProxy(screen);
+    auto* keys = new ForwardKeys(screen, window);
+    window->installEventFilter(keys);
+    mdi->installEventFilter(keys);
+    sub->installEventFilter(keys);
+    owned->inner->app->installEventFilter(keys);
+    if (!offscreen) {
+        int frame_w = static_cast<int>(owned->inner->host->width());
+        int frame_h = static_cast<int>(owned->inner->host->height());
+        window->resize(frame_w * 2 + 48, frame_h * 2 + 96);
+        sub->showMaximized();
+    } else {
+        sub->show();
+    }
 
     auto* menu = window->menuBar()->addMenu("Machine");
     for (const auto& id : owned->inner->host->machine_ids()) {
@@ -220,6 +310,7 @@ std::unique_ptr<Shell> open_shell(rust::Box<mojave_qt::Host> host, bool offscree
     });
 
     owned->inner->window = window;
+    owned->inner->sub = sub;
     owned->inner->screen = screen;
     window->show();
     return std::unique_ptr<Shell>(owned);
