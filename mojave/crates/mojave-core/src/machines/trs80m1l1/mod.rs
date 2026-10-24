@@ -1,6 +1,6 @@
 //! TRS-80 Model I Level I. 4 KiB of ROM, video RAM, and 4 KiB of RAM.
 
-use crate::devices::trs80m1::Video;
+use crate::devices::trs80m1::{Printer, Video};
 use crate::{Cpu, Machine, Memory, Z80};
 
 /// Level I machine. ROM ignores guest writes. RAM covers `0x4000`–`0x5000`.
@@ -10,6 +10,9 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x0000, 0x1000, Memory::new(0x1000, true))
         .expect("rom");
+    machine
+        .attach_device(0x37E8, 0x37E9, Printer::new())
+        .expect("printer");
     machine
         .attach_device(0x3C00, 0x4000, Memory::new(0x400, false))
         .expect("vram");
@@ -39,5 +42,10 @@ mod tests {
         bus.borrow_mut().write(0x1000, 0x55);
         assert_eq!(bus.borrow_mut().read(0x1000), 0xFF);
         assert_eq!(bus.borrow_mut().read(0x5000), 0xFF);
+        assert_eq!(bus.borrow_mut().read(0x37E8), 0x3F);
+        bus.borrow_mut().write(0x37E8, 0x55);
+        assert_eq!(bus.borrow_mut().read(0x37E8), 0x3F);
+        assert_eq!(bus.borrow_mut().read(0x37E7), 0xFF);
+        assert_eq!(bus.borrow_mut().read(0x37E9), 0xFF);
     }
 }
