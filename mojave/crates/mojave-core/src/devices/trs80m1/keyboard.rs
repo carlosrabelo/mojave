@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::Device;
+use crate::{Device, HostKey, Keyboard};
 
 /// Bits that exist on each row. Row 3 is X Y Z. Row 7 is SHIFT.
 const LIVE: [u8; 8] = [0xFF, 0xFF, 0xFF, 0x07, 0xFF, 0xFF, 0xFF, 0x01];
@@ -42,6 +42,83 @@ impl KeyMatrix {
             rows.bits[usize::from(row)] &= !mask;
         }
     }
+}
+
+fn place(key: HostKey) -> (u8, u8) {
+    match key {
+        HostKey::At => (0, 0),
+        HostKey::A => (0, 1),
+        HostKey::B => (0, 2),
+        HostKey::C => (0, 3),
+        HostKey::D => (0, 4),
+        HostKey::E => (0, 5),
+        HostKey::F => (0, 6),
+        HostKey::G => (0, 7),
+        HostKey::H => (1, 0),
+        HostKey::I => (1, 1),
+        HostKey::J => (1, 2),
+        HostKey::K => (1, 3),
+        HostKey::L => (1, 4),
+        HostKey::M => (1, 5),
+        HostKey::N => (1, 6),
+        HostKey::O => (1, 7),
+        HostKey::P => (2, 0),
+        HostKey::Q => (2, 1),
+        HostKey::R => (2, 2),
+        HostKey::S => (2, 3),
+        HostKey::T => (2, 4),
+        HostKey::U => (2, 5),
+        HostKey::V => (2, 6),
+        HostKey::W => (2, 7),
+        HostKey::X => (3, 0),
+        HostKey::Y => (3, 1),
+        HostKey::Z => (3, 2),
+        HostKey::Digit0 => (4, 0),
+        HostKey::Digit1 => (4, 1),
+        HostKey::Digit2 => (4, 2),
+        HostKey::Digit3 => (4, 3),
+        HostKey::Digit4 => (4, 4),
+        HostKey::Digit5 => (4, 5),
+        HostKey::Digit6 => (4, 6),
+        HostKey::Digit7 => (4, 7),
+        HostKey::Digit8 => (5, 0),
+        HostKey::Digit9 => (5, 1),
+        HostKey::Colon => (5, 2),
+        HostKey::Semicolon => (5, 3),
+        HostKey::Comma => (5, 4),
+        HostKey::Minus => (5, 5),
+        HostKey::Period => (5, 6),
+        HostKey::Slash => (5, 7),
+        HostKey::Enter => (6, 0),
+        HostKey::Clear | HostKey::Backspace => (6, 1),
+        HostKey::Escape => (6, 2),
+        HostKey::Up => (6, 3),
+        HostKey::Down => (6, 4),
+        HostKey::Left => (6, 5),
+        HostKey::Right => (6, 6),
+        HostKey::Space => (6, 7),
+        HostKey::Shift => (7, 0),
+    }
+}
+
+impl Keyboard for KeyMatrix {
+    fn key_down(&mut self, key: u16) {
+        let Some(key) = HostKey::from_id(key) else {
+            return;
+        };
+        let (row, bit) = place(key);
+        self.set_down(row, bit, true);
+    }
+
+    fn key_up(&mut self, key: u16) {
+        let Some(key) = HostKey::from_id(key) else {
+            return;
+        };
+        let (row, bit) = place(key);
+        self.set_down(row, bit, false);
+    }
+
+    fn typed_char(&mut self, _ch: char) {}
 }
 
 impl Default for KeyMatrix {
@@ -113,5 +190,32 @@ mod tests {
         assert_eq!(keys.read(0x0008), 0x04);
         assert_eq!(keys.read(0x0080), 0x01);
         assert_eq!(keys.read(0x0088), 0x05);
+    }
+
+    #[test]
+    fn a_key_sets_bit_1_and_escape_is_break_and_a_typed_char_does_not() {
+        use crate::{HostKey, Keyboard};
+
+        let mut keys = KeyMatrix::new();
+        let mut bus = Bus::new();
+        bus.attach_memory(0x3800, 0x3C00, keys.clone()).unwrap();
+        keys.key_down(HostKey::A.id());
+        assert_eq!(bus.read(0x3801), 0x02);
+        keys.key_up(HostKey::A.id());
+        assert_eq!(bus.read(0x3801), 0);
+        keys.key_down(HostKey::Escape.id());
+        assert_eq!(bus.read(0x3840), 0x04);
+        keys.key_down(HostKey::Backspace.id());
+        keys.key_down(HostKey::Clear.id());
+        assert_eq!(bus.read(0x3840), 0x06);
+        keys.key_up(HostKey::Escape.id());
+        keys.key_up(HostKey::Backspace.id());
+        keys.key_up(HostKey::Clear.id());
+        assert_eq!(bus.read(0x3840), 0);
+        keys.key_down(0xFFFF);
+        keys.typed_char('A');
+        keys.typed_char('@');
+        assert_eq!(bus.read(0x3801), 0);
+        assert_eq!(bus.read(0x3880), 0);
     }
 }

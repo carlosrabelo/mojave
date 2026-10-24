@@ -5,7 +5,7 @@
 use std::io::Write;
 
 use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
-use mojave_core::{Cpu, Machine, ScreenRegistry, SharedFramebuffer};
+use mojave_core::{Cpu, HostKey, Machine, ScreenRegistry, SharedFramebuffer};
 use mojave_session::{Clock, Contract, DEFAULT_FRAME_HZ, Registry, step_for_frame};
 
 #[allow(dead_code)]
@@ -25,6 +25,7 @@ mod ffi {
         fn reset(self: &mut Host);
         fn start_machine(self: &mut Host, id: &str) -> bool;
         fn frame(self: &mut Host);
+        fn host_key_from_qt(code: u32) -> u16;
     }
 
     unsafe extern "C++" {
@@ -165,6 +166,41 @@ impl Host {
             step_for_frame(machine, &mut self.clock, DEFAULT_FRAME_HZ, || false);
         }
     }
+}
+
+const NO_HOST_KEY: u16 = 0xFFFF;
+
+fn host_key_from_qt(code: u32) -> u16 {
+    qt_host_key(code).map(HostKey::id).unwrap_or(NO_HOST_KEY)
+}
+
+fn qt_host_key(code: u32) -> Option<HostKey> {
+    if (0x41..=0x5A).contains(&code) {
+        return HostKey::from_id(HostKey::A.id() + (code - 0x41) as u16);
+    }
+    if (0x30..=0x39).contains(&code) {
+        return HostKey::from_id(HostKey::Digit0.id() + (code - 0x30) as u16);
+    }
+    Some(match code {
+        0x40 => HostKey::At,
+        0x3A => HostKey::Colon,
+        0x3B => HostKey::Semicolon,
+        0x2C => HostKey::Comma,
+        0x2D => HostKey::Minus,
+        0x2E => HostKey::Period,
+        0x2F => HostKey::Slash,
+        0x20 => HostKey::Space,
+        0x0100_0000 => HostKey::Escape,
+        0x0100_0003 => HostKey::Backspace,
+        0x0100_0004 | 0x0100_0005 => HostKey::Enter,
+        0x0100_000B => HostKey::Clear,
+        0x0100_0012 => HostKey::Left,
+        0x0100_0013 => HostKey::Up,
+        0x0100_0014 => HostKey::Right,
+        0x0100_0015 => HostKey::Down,
+        0x0100_0020 => HostKey::Shift,
+        _ => return None,
+    })
 }
 
 fn rgba(color: u32) -> [u8; 4] {
@@ -378,7 +414,11 @@ mod tests {
         let edges = EDGES.with(|edges| edges.borrow().clone());
         assert_eq!(
             edges,
-            vec![Edge::Down(0x41), Edge::Char('A'), Edge::Up(0x41)]
+            vec![
+                Edge::Down(mojave_core::HostKey::A.id()),
+                Edge::Char('A'),
+                Edge::Up(mojave_core::HostKey::A.id())
+            ]
         );
     }
 

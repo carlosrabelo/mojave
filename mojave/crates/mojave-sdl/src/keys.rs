@@ -1,6 +1,6 @@
 //! SDL events translated into the keyboard trait.
 
-use mojave_core::{Cpu, Machine};
+use mojave_core::{Cpu, HostKey, Machine};
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::Scancode;
 
@@ -34,8 +34,10 @@ pub(crate) fn take_event<C: Cpu>(machine: Option<&mut Machine<C>>, event: &Event
             scancode: Some(code),
             ..
         } => {
-            if let Some(machine) = machine {
-                machine.key_down(scancode_id(*code));
+            if let Some(machine) = machine
+                && let Some(key) = host_key(*code)
+            {
+                machine.key_down(key.id());
             }
             false
         }
@@ -43,8 +45,10 @@ pub(crate) fn take_event<C: Cpu>(machine: Option<&mut Machine<C>>, event: &Event
             scancode: Some(code),
             ..
         } => {
-            if let Some(machine) = machine {
-                machine.key_up(scancode_id(*code));
+            if let Some(machine) = machine
+                && let Some(key) = host_key(*code)
+            {
+                machine.key_up(key.id());
             }
             false
         }
@@ -60,8 +64,60 @@ pub(crate) fn take_event<C: Cpu>(machine: Option<&mut Machine<C>>, event: &Event
     }
 }
 
-pub(crate) fn scancode_id(code: Scancode) -> u16 {
-    u16::try_from(code as u32).unwrap_or(0)
+fn host_key(code: Scancode) -> Option<HostKey> {
+    Some(match code {
+        Scancode::A => HostKey::A,
+        Scancode::B => HostKey::B,
+        Scancode::C => HostKey::C,
+        Scancode::D => HostKey::D,
+        Scancode::E => HostKey::E,
+        Scancode::F => HostKey::F,
+        Scancode::G => HostKey::G,
+        Scancode::H => HostKey::H,
+        Scancode::I => HostKey::I,
+        Scancode::J => HostKey::J,
+        Scancode::K => HostKey::K,
+        Scancode::L => HostKey::L,
+        Scancode::M => HostKey::M,
+        Scancode::N => HostKey::N,
+        Scancode::O => HostKey::O,
+        Scancode::P => HostKey::P,
+        Scancode::Q => HostKey::Q,
+        Scancode::R => HostKey::R,
+        Scancode::S => HostKey::S,
+        Scancode::T => HostKey::T,
+        Scancode::U => HostKey::U,
+        Scancode::V => HostKey::V,
+        Scancode::W => HostKey::W,
+        Scancode::X => HostKey::X,
+        Scancode::Y => HostKey::Y,
+        Scancode::Z => HostKey::Z,
+        Scancode::Num0 => HostKey::Digit0,
+        Scancode::Num1 => HostKey::Digit1,
+        Scancode::Num2 => HostKey::Digit2,
+        Scancode::Num3 => HostKey::Digit3,
+        Scancode::Num4 => HostKey::Digit4,
+        Scancode::Num5 => HostKey::Digit5,
+        Scancode::Num6 => HostKey::Digit6,
+        Scancode::Num7 => HostKey::Digit7,
+        Scancode::Num8 => HostKey::Digit8,
+        Scancode::Num9 => HostKey::Digit9,
+        Scancode::Semicolon => HostKey::Semicolon,
+        Scancode::Comma => HostKey::Comma,
+        Scancode::Minus => HostKey::Minus,
+        Scancode::Period => HostKey::Period,
+        Scancode::Slash => HostKey::Slash,
+        Scancode::Return | Scancode::KpEnter => HostKey::Enter,
+        Scancode::LShift | Scancode::RShift => HostKey::Shift,
+        Scancode::Up => HostKey::Up,
+        Scancode::Down => HostKey::Down,
+        Scancode::Left => HostKey::Left,
+        Scancode::Right => HostKey::Right,
+        Scancode::Space => HostKey::Space,
+        Scancode::Escape => HostKey::Escape,
+        Scancode::Backspace => HostKey::Backspace,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -69,7 +125,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
-    use mojave_core::{Cpu, Keyboard, Machine, SharedBus};
+    use mojave_core::{Cpu, HostKey, Keyboard, Machine, SharedBus};
     use mojave_session::Registry;
     use sdl2::event::{Event, WindowEvent};
     use sdl2::keyboard::{Keycode, Mod, Scancode};
@@ -168,8 +224,8 @@ mod tests {
         assert_eq!(
             edges.borrow().as_slice(),
             &[
-                Edge::Down(Scancode::A as u16),
-                Edge::Up(Scancode::A as u16),
+                Edge::Down(HostKey::A.id()),
+                Edge::Up(HostKey::A.id()),
                 Edge::Char('A'),
             ]
         );
@@ -216,5 +272,27 @@ mod tests {
         ] {
             assert_eq!(model_i.bus().borrow_mut().read(address), 0);
         }
+        assert!(!take_event(Some(&mut model_i), &key(Scancode::A, false)));
+        assert_eq!(model_i.bus().borrow_mut().read(0x3801), 0x02);
+        let release = Event::KeyUp {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Some(Keycode::A),
+            scancode: Some(Scancode::A),
+            keymod: Mod::empty(),
+            repeat: false,
+        };
+        assert!(!take_event(Some(&mut model_i), &release));
+        assert_eq!(model_i.bus().borrow_mut().read(0x3801), 0);
+        assert!(!take_event(
+            Some(&mut model_i),
+            &key(Scancode::Escape, false)
+        ));
+        assert_eq!(model_i.bus().borrow_mut().read(0x3840), 0x04);
+        assert!(!take_event(
+            Some(&mut model_i),
+            &key(Scancode::LCtrl, false)
+        ));
+        assert_eq!(model_i.bus().borrow_mut().read(0x3840), 0x04);
     }
 }

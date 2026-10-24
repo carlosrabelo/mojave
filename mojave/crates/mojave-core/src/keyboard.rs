@@ -1,6 +1,42 @@
 //! Host keyboard edges. A frontend translates its events into this trait.
 //!
-//! A key is a `u16` chosen by the frontend. A typed character is separate.
+//! A key is a [`HostKey`]. A typed character is separate.
+
+macro_rules! host_keys {
+    ($($name:ident),* $(,)?) => {
+        /// A host key both frontends can name. The id is the wire value of [`Keyboard::key_down`].
+        #[repr(u16)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum HostKey {
+            $($name,)*
+        }
+
+        impl HostKey {
+            /// The `u16` passed to the keyboard trait.
+            pub fn id(self) -> u16 {
+                self as u16
+            }
+
+            /// The key named by `id`, when it is one of these keys.
+            pub fn from_id(id: u16) -> Option<Self> {
+                $(
+                    if id == Self::$name as u16 {
+                        return Some(Self::$name);
+                    }
+                )*
+                None
+            }
+        }
+    };
+}
+
+host_keys! {
+    A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+    Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+    At, Colon, Semicolon, Comma, Minus, Period, Slash,
+    Enter, Shift, Up, Down, Left, Right, Space,
+    Escape, Backspace, Clear,
+}
 
 /// Key down, key up, and one typed character.
 pub trait Keyboard {

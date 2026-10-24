@@ -23,13 +23,6 @@ std::uint32_t pack(QRgb color) {
            static_cast<std::uint32_t>(qRed(color));
 }
 
-std::uint16_t key_id(int key) {
-    if (key < 0) {
-        return 0;
-    }
-    return static_cast<std::uint16_t>(key & 0xFFFF);
-}
-
 class ScreenWidget : public QWidget {
 public:
     ScreenWidget(mojave_qt::Host* host, QWidget* parent) : QWidget(parent), host(host) {
@@ -55,17 +48,31 @@ protected:
             }
             return;
         }
-        host->key_down(key_id(event->key()));
-        for (QChar ch : event->text()) {
-            host->typed_char(static_cast<std::uint32_t>(ch.unicode()));
+        if (!event->isAutoRepeat()) {
+            deliver(event->key(), true);
+            for (QChar ch : event->text()) {
+                host->typed_char(static_cast<std::uint32_t>(ch.unicode()));
+            }
         }
     }
 
     void keyReleaseEvent(QKeyEvent* event) override {
-        if (event->key() == Qt::Key_F12) {
+        if (event->key() == Qt::Key_F12 || event->isAutoRepeat()) {
             return;
         }
-        host->key_up(key_id(event->key()));
+        deliver(event->key(), false);
+    }
+
+    void deliver(int key, bool down) {
+        std::uint16_t id = mojave_qt::host_key_from_qt(static_cast<std::uint32_t>(key));
+        if (id == 0xFFFF) {
+            return;
+        }
+        if (down) {
+            host->key_down(id);
+        } else {
+            host->key_up(id);
+        }
     }
 
 private:

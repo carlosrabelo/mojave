@@ -14,9 +14,11 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x37E8, 0x37E9, Printer::new())
         .expect("printer");
+    let keys = KeyMatrix::new();
     machine
-        .attach_device(0x3800, 0x3C00, KeyMatrix::new())
+        .attach_device(0x3800, 0x3C00, keys.clone())
         .expect("keyboard");
+    machine.set_keyboard(keys);
     machine
         .attach_device(0x3C00, 0x4000, Memory::new(0x400, false))
         .expect("vram");

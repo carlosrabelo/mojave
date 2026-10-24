@@ -25,7 +25,7 @@ pub use bus::{Bus, Overlap};
 pub use cpu::{Cpu, Register, SharedBus};
 pub use device::Device;
 pub use framebuffer::{DirtyRect, Framebuffer};
-pub use keyboard::Keyboard;
+pub use keyboard::{HostKey, Keyboard};
 pub use m6502::M6502;
 pub use m6507::M6507;
 pub use machine::Machine;
