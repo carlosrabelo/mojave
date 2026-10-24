@@ -36,7 +36,7 @@ One port, low-byte decode off.
 - Read bit 6: the inverse of write bit 3, so it reads as 1 while the screen is 64 columns.
 - Other read bits are 0. After reset the idle read is `0xC0`.
 
-32-column mode draws 32 cells of 12×12 pixels in the same 384×192 frame, using the even VRAM columns.
+32-column mode draws 32 cells of 12×12 pixels in the same 384×192 frame, using the even VRAM columns. Each source pixel is drawn twice across. The odd columns are not drawn.
 
 ## Keyboard
 

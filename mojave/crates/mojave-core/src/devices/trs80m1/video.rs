@@ -1,4 +1,4 @@
-//! Model I video. 64×16 cells of 6×12 pixels in a 384×192 frame.
+//! Model I video. 64×16 cells of 6×12, or 32×16 cells of 12×12, in a 384×192 frame.
 
 use crate::framebuffer::Framebuffer;
 use crate::{SharedBus, Video as VideoDraw};
@@ -6,10 +6,14 @@ use crate::{SharedBus, Video as VideoDraw};
 use super::glyph;
 
 const COLUMNS: u16 = 64;
+const WIDE_COLUMNS: u16 = 32;
 const ROWS: u16 = 16;
 const CELL_WIDTH: u16 = 6;
+const WIDE_CELL_WIDTH: u16 = 12;
 const CELL_HEIGHT: u16 = 12;
 const VRAM: u16 = 0x3C00;
+const PORT_FF: u16 = 0x00FF;
+const WIDE_SELECT: u8 = 0x40;
 const WHITE: u32 = 0xFFFF_FFFF;
 const BLACK: u32 = 0xFF00_0000;
 
@@ -20,10 +24,18 @@ pub struct Video;
 impl VideoDraw for Video {
     fn refresh(&mut self, bus: &SharedBus, screen: &mut Framebuffer) {
         let mut bus = bus.borrow_mut();
+        let wide = (bus.read_port(PORT_FF) & WIDE_SELECT) == 0;
         for row in 0..ROWS {
-            for column in 0..COLUMNS {
-                let address = VRAM + row * COLUMNS + column;
-                paint(screen, column, row, bus.read(address));
+            if wide {
+                for column in 0..WIDE_COLUMNS {
+                    let address = VRAM + row * COLUMNS + column * 2;
+                    paint_wide(screen, column, row, bus.read(address));
+                }
+            } else {
+                for column in 0..COLUMNS {
+                    let address = VRAM + row * COLUMNS + column;
+                    paint(screen, column, row, bus.read(address));
+                }
             }
         }
     }
@@ -35,6 +47,17 @@ fn paint(screen: &mut Framebuffer, column: u16, row: u16, code: u8) {
     for dy in 0..CELL_HEIGHT {
         for dx in 0..CELL_WIDTH {
             let color = if lit(code, dx, dy) { WHITE } else { BLACK };
+            screen.set_pixel(origin_x + dx, origin_y + dy, color);
+        }
+    }
+}
+
+fn paint_wide(screen: &mut Framebuffer, column: u16, row: u16, code: u8) {
+    let origin_x = column * WIDE_CELL_WIDTH;
+    let origin_y = row * CELL_HEIGHT;
+    for dy in 0..CELL_HEIGHT {
+        for dx in 0..WIDE_CELL_WIDTH {
+            let color = if lit(code, dx / 2, dy) { WHITE } else { BLACK };
             screen.set_pixel(origin_x + dx, origin_y + dy, color);
         }
     }
