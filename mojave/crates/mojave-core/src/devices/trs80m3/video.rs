@@ -1,0 +1,95 @@
+//! Model III video. 64×16 cells of 8×12 pixels in a 512×192 frame.
+
+use crate::framebuffer::Framebuffer;
+use crate::{SharedBus, Video as VideoDraw};
+
+use super::glyph;
+
+const COLUMNS: u16 = 64;
+const ROWS: u16 = 16;
+const CELL_WIDTH: u16 = 8;
+const CELL_HEIGHT: u16 = 12;
+const VRAM: u16 = 0x3C00;
+const WHITE: u32 = 0xFFFF_FFFF;
+const BLACK: u32 = 0xFF00_0000;
+
+/// Redraws video RAM. The RAM itself is a memory device at `0x3C00`.
+#[derive(Debug, Default)]
+pub struct Video;
+
+impl VideoDraw for Video {
+    fn refresh(&mut self, bus: &SharedBus, screen: &mut Framebuffer) {
+        let mut bus = bus.borrow_mut();
+        for row in 0..ROWS {
+            for column in 0..COLUMNS {
+                let address = VRAM + row * COLUMNS + column;
+                paint(screen, column, row, bus.read(address));
+            }
+        }
+    }
+}
+
+fn paint(screen: &mut Framebuffer, column: u16, row: u16, code: u8) {
+    let origin_x = column * CELL_WIDTH;
+    let origin_y = row * CELL_HEIGHT;
+    for dy in 0..CELL_HEIGHT {
+        for dx in 0..CELL_WIDTH {
+            let color = if lit(code, dx, dy) { WHITE } else { BLACK };
+            screen.set_pixel(origin_x + dx, origin_y + dy, color);
+        }
+    }
+}
+
+fn lit(code: u8, dx: u16, dy: u16) -> bool {
+    if code >= 192 {
+        return false;
+    }
+    if code >= 128 {
+        let block_column = u8::try_from(dx / 4).unwrap_or(0);
+        let block_row = u8::try_from(dy / 4).unwrap_or(0);
+        let bit = block_row * 2 + block_column;
+        return (code & (1 << bit)) != 0;
+    }
+    let row = glyph::ROWS[usize::from(code)][usize::from(dy)];
+    (row & (1 << (7 - dx))) != 0
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::framebuffer::Framebuffer;
+    use crate::{Cpu, Machine, Memory, ScreenRegistry, Z80};
+
+    use super::Video;
+
+    fn shown() -> (Machine<Box<dyn Cpu>>, Framebuffer) {
+        let mut machine = Machine::new(Box::new(Z80::new()) as Box<dyn Cpu>);
+        machine
+            .attach_device(0x3C00, 0x4000, Memory::new(0x400, false))
+            .unwrap();
+        machine.set_video(Video);
+        let mut screens = ScreenRegistry::new();
+        machine.request_screen(&mut screens, Some("main"), 512, 192);
+        machine.bus().borrow_mut().write(0x3C00, 0x41);
+        machine.bus().borrow_mut().write(0x3C01, 0x81);
+        machine.bus().borrow_mut().write(0x3C02, 0xC0);
+        machine.bus().borrow_mut().write(0x3C03, 0x61);
+        machine.refresh();
+        let screen = machine.screen().unwrap().borrow().clone();
+        (machine, screen)
+    }
+
+    #[test]
+    fn a_vram_byte_paints_its_cell() {
+        let (_machine, screen) = shown();
+        assert_eq!(screen.get_pixel(3, 1), 0xFFFF_FFFF);
+        assert_eq!(screen.get_pixel(0, 1), 0xFF00_0000);
+        assert_eq!(screen.get_pixel(1, 5), 0xFFFF_FFFF);
+        assert_eq!(screen.get_pixel(3, 8), 0xFF00_0000);
+        assert_eq!(screen.get_pixel(8, 0), 0xFFFF_FFFF);
+        assert_eq!(screen.get_pixel(12, 0), 0xFF00_0000);
+        assert_eq!(screen.get_pixel(8, 4), 0xFF00_0000);
+        assert_eq!(screen.get_pixel(16, 0), 0xFF00_0000);
+        assert_ne!(screen.get_pixel(3, 1), screen.get_pixel(27, 1));
+        assert_ne!(screen.get_pixel(1, 5), screen.get_pixel(25, 5));
+    }
+}
