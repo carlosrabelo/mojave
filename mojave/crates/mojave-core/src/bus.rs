@@ -181,7 +181,7 @@ impl Bus {
     /// Read one port. Unmapped ports return `0xFF`.
     pub fn read_port(&mut self, port: u16) -> u8 {
         match self.locate_port(port) {
-            Some((index, offset)) => self.ports[index].device.read_port(offset),
+            Some((index, offset)) => self.ports[index].device.read_mapped_port(port, offset),
             None => 0xFF,
         }
     }
@@ -189,7 +189,9 @@ impl Bus {
     /// Write one port. Unmapped ports change nothing.
     pub fn write_port(&mut self, port: u16, value: u8) {
         if let Some((index, offset)) = self.locate_port(port) {
-            self.ports[index].device.write_port(offset, value);
+            self.ports[index]
+                .device
+                .write_mapped_port(port, offset, value);
         }
     }
 

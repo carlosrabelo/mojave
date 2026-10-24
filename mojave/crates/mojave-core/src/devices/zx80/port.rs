@@ -1,0 +1,70 @@
+//! ZX-80 port `0xFE`. The high byte selects rows among A8–A15.
+
+use crate::devices::sinclair::KeyMatrix;
+use crate::{Device, PortDevice};
+
+/// Keyboard port. Bits 5–7 read as 1. A write is ignored until the cassette lands.
+#[derive(Clone)]
+pub struct PortFe {
+    keys: KeyMatrix,
+}
+
+impl PortFe {
+    /// Idle matrix. Every key up reads `0xFF`.
+    pub fn new(keys: KeyMatrix) -> Self {
+        Self { keys }
+    }
+
+    fn scan(&self, high: u8) -> u8 {
+        (!self.keys.pressed(high)) & 0x1F | 0xE0
+    }
+}
+
+impl PortDevice for PortFe {
+    fn read_port(&mut self, _address: u16) -> u8 {
+        self.scan(0xFF)
+    }
+
+    fn write_port(&mut self, _address: u16, _value: u8) {}
+
+    fn read_mapped_port(&mut self, port: u16, _offset: u16) -> u8 {
+        self.scan((port >> 8) as u8)
+    }
+}
+
+impl Device for PortFe {
+    fn read(&mut self, _address: u16) -> u8 {
+        0
+    }
+
+    fn write(&mut self, _address: u16, _value: u8) {}
+
+    fn reset(&mut self) {
+        self.keys.reset();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::devices::sinclair::KeyMatrix;
+    use crate::{Bus, Device};
+
+    use super::PortFe;
+
+    #[test]
+    fn in_with_a8_low_and_z_held_clears_bit_3() {
+        let keys = KeyMatrix::new();
+        let mut port = PortFe::new(keys.clone());
+        let mut bus = Bus::new();
+        bus.attach_port(0x00FE, 0x00FF, true, port.clone()).unwrap();
+        assert_eq!(bus.read_port(0xFEFE), 0xFF);
+        assert_eq!(bus.read_port(0x00FE), 0xFF);
+        keys.set_down(0, 3, true);
+        assert_eq!(bus.read_port(0xFEFE), 0xF7);
+        assert_eq!(bus.read_port(0xFEFE) & 0x1F, 0x17);
+        assert_eq!(bus.read_port(0xFFFE), 0xFF);
+        assert_eq!(bus.read_port(0x00FF), 0xFF);
+        Device::reset(&mut port);
+        assert_eq!(bus.read_port(0xFEFE), 0xFF);
+    }
+}
