@@ -49,6 +49,14 @@ pub trait Cpu {
 
     /// Rebuild the page table from the stored bus. The default changes nothing.
     fn update_page_table(&mut self) {}
+
+    /// Level of the maskable interrupt line. The default changes nothing.
+    fn set_int(&mut self, _active: bool) {}
+
+    /// True while the maskable interrupt line is asserted. The default is false.
+    fn int_line(&self) -> bool {
+        false
+    }
 }
 
 impl Cpu for Box<dyn Cpu> {
@@ -78,6 +86,14 @@ impl Cpu for Box<dyn Cpu> {
 
     fn update_page_table(&mut self) {
         (**self).update_page_table();
+    }
+
+    fn set_int(&mut self, active: bool) {
+        (**self).set_int(active);
+    }
+
+    fn int_line(&self) -> bool {
+        (**self).int_line()
     }
 }
 

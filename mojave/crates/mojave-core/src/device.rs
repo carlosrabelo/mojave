@@ -28,6 +28,11 @@ pub trait Device {
     fn is_read_only(&self) -> bool {
         false
     }
+
+    /// True while this device is asserting the maskable interrupt line.
+    fn irq(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

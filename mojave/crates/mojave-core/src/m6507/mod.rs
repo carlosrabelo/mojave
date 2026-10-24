@@ -67,6 +67,14 @@ impl Cpu for M6507 {
         self.core.bus_slot()
     }
 
+    fn set_int(&mut self, active: bool) {
+        self.set_irq(active);
+    }
+
+    fn int_line(&self) -> bool {
+        self.irq
+    }
+
     fn update_page_table(&mut self) {
         self.core.update_page_table();
     }

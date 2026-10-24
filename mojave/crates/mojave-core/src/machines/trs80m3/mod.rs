@@ -137,4 +137,27 @@ mod tests {
         built.key_up(HostKey::CapsLock.id());
         assert_eq!(built.bus().borrow_mut().read(0x3880), 0x04);
     }
+
+    #[test]
+    fn thirty_hz_asserts_int_only_while_mask_bit_2_is_set() {
+        use crate::Cpu;
+
+        let mut built = machine();
+        assert_eq!(built.guest_cpu_clock_hz(), 2_027_520);
+        let period = 2_027_520 / 30;
+        built.tick(period);
+        assert!(!built.cpu().int_line());
+        built.bus().borrow_mut().write_port(0x00E0, 0x04);
+        built.tick(period);
+        assert!(built.cpu().int_line());
+        assert_eq!(built.bus().borrow_mut().read_port(0x00E0), 0x04);
+        built.bus().borrow_mut().read_port(0x00EC);
+        built.tick(0);
+        assert!(!built.cpu().int_line());
+        built.tick(period);
+        assert!(built.cpu().int_line());
+        built.bus().borrow_mut().write_port(0x00E0, 0);
+        built.tick(0);
+        assert!(!built.cpu().int_line());
+    }
 }

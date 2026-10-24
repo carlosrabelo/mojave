@@ -50,4 +50,12 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn trs80m3_reports_a_clock_of_2027520_hz() {
+        let preset = Registry::builtin().lookup("trs80m3").copied().unwrap();
+        assert_eq!(preset.id, "trs80m3");
+        assert_eq!(preset.guest_cpu_clock_hz, 2_027_520);
+        assert_eq!(preset.machine().guest_cpu_clock_hz(), 2_027_520);
+    }
 }

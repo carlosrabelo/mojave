@@ -395,6 +395,14 @@ impl Cpu for Z80 {
         &mut self.bus
     }
 
+    fn set_int(&mut self, active: bool) {
+        Z80::set_int(self, active);
+    }
+
+    fn int_line(&self) -> bool {
+        self.int_line
+    }
+
     fn update_page_table(&mut self) {
         let Some(bus) = self.bus.clone() else {
             self.pages = crate::cpu::PageTable::new();

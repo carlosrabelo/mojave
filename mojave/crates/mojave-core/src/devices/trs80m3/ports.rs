@@ -7,15 +7,17 @@ use crate::{Device, PortDevice};
 
 const RTC_MASK: u8 = 0x04;
 const NMI_IDLE: u8 = 0xFF;
+const RTC_PERIOD: u64 = 2_027_520 / 30;
 
 struct Latch {
     irq_mask: u8,
     irq_status: u8,
     nmi_enable: u8,
     control: u8,
+    rtc_cycles: u64,
 }
 
-/// Low-byte decode of `0xE0`–`0xEF`. The RTC line stays inactive until a later task.
+/// Low-byte decode of `0xE0`–`0xEF`. Mask bit 2 enables the 30 Hz RTC.
 #[derive(Clone)]
 pub struct Ports {
     latch: Rc<RefCell<Latch>>,
@@ -30,6 +32,7 @@ impl Ports {
                 irq_status: 0,
                 nmi_enable: 0,
                 control: 0,
+                rtc_cycles: 0,
             })),
         }
     }
@@ -104,7 +107,25 @@ impl Device for Ports {
             irq_status: 0,
             nmi_enable: 0,
             control: 0,
+            rtc_cycles: 0,
         };
+    }
+
+    fn tick(&mut self, cycles: u32) {
+        let mut latch = self.latch.borrow_mut();
+        if latch.irq_mask & RTC_MASK == 0 {
+            latch.rtc_cycles = 0;
+            return;
+        }
+        latch.rtc_cycles = latch.rtc_cycles.saturating_add(u64::from(cycles));
+        if latch.rtc_cycles >= RTC_PERIOD {
+            latch.irq_status |= RTC_MASK;
+            latch.rtc_cycles %= RTC_PERIOD;
+        }
+    }
+
+    fn irq(&self) -> bool {
+        self.latch.borrow().irq_status & RTC_MASK != 0
     }
 }
 
@@ -150,5 +171,25 @@ mod tests {
         assert_eq!(bus.read_port(0x01EC), 0xFF);
         bus.write_port(0x00F0, 0x22);
         assert_eq!(bus.read_port(0x00F0), 0xFF);
+    }
+
+    #[test]
+    fn thirty_hz_raises_irq_only_while_the_mask_bit_is_set() {
+        let mut ports = Ports::new();
+        let period = u32::try_from(super::RTC_PERIOD).unwrap();
+        ports.tick(period);
+        assert!(!ports.irq());
+        ports.write_port(0, 0x04);
+        ports.tick(period - 1);
+        assert!(!ports.irq());
+        ports.tick(1);
+        assert!(ports.irq());
+        assert_eq!(ports.read_port(0), 0x04);
+        assert_eq!(ports.read_port(0x0C), 0xFF);
+        assert!(!ports.irq());
+        ports.tick(period);
+        assert!(ports.irq());
+        ports.write_port(0, 0);
+        assert!(!ports.irq());
     }
 }

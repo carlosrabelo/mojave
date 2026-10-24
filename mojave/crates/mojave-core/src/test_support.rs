@@ -33,6 +33,10 @@ impl Device for Box<dyn Device> {
     fn is_read_only(&self) -> bool {
         (**self).is_read_only()
     }
+
+    fn irq(&self) -> bool {
+        (**self).irq()
+    }
 }
 
 /// Install `bytes` at `offset`, using [`Memory::load`].

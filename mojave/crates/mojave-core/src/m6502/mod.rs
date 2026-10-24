@@ -337,6 +337,14 @@ impl Cpu for M6502 {
         &mut self.bus
     }
 
+    fn set_int(&mut self, active: bool) {
+        self.set_irq(active);
+    }
+
+    fn int_line(&self) -> bool {
+        self.irq
+    }
+
     fn update_page_table(&mut self) {
         let Some(bus) = self.bus.clone() else {
             self.pages = crate::cpu::PageTable::new();
