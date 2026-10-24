@@ -3,7 +3,8 @@
 use crate::devices::trs80m1::{KeyMatrix, PortFf, Printer, Video};
 use crate::{Cpu, Machine, Memory, Z80};
 
-/// Level II machine. ROM ignores guest writes. RAM covers `0x4000`–`0x8000`.
+/// Level II machine. ROM ignores guest writes. Base RAM covers `0x4000`–`0x8000`.
+/// Expansion RAM covers `0x8000`–`0x10000`.
 pub fn machine() -> Machine<Box<dyn Cpu>> {
     let mut machine = Machine::new(Box::new(Z80::new()) as Box<dyn Cpu>);
     machine.set_guest_cpu_clock_hz(1_774_080);
@@ -26,6 +27,9 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x4000, 0x8000, Memory::new(0x4000, false))
         .expect("ram");
+    machine
+        .attach_device(0x8000, 0, Memory::new(0x8000, false))
+        .expect("expansion");
     let port = PortFf::new();
     machine
         .bus()
@@ -68,7 +72,9 @@ mod tests {
         assert_eq!(bus.borrow_mut().read(0x3901), 0);
         assert_eq!(bus.borrow_mut().read(0x3BFF), 0);
         bus.borrow_mut().write(0x8000, 0x99);
-        assert_eq!(bus.borrow_mut().read(0x8000), 0xFF);
+        assert_eq!(bus.borrow_mut().read(0x8000), 0x99);
+        bus.borrow_mut().write(0xFFFF, 0x7E);
+        assert_eq!(bus.borrow_mut().read(0xFFFF), 0x7E);
     }
 
     #[test]

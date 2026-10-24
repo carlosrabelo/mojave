@@ -1,6 +1,6 @@
 # TRS-80 Model I
 
-Level I preset `trs80m1l1` and Level II preset `trs80m1l2`. Clock 1_774_080 Hz. Video, the keyboard matrix, printer status, and port `0xFF` are the Model I devices both presets share. This page repeats those maps. Expansion RAM at `0x8000` is absent until that Level II task.
+Level I preset `trs80m1l1` and Level II preset `trs80m1l2`. Clock 1_774_080 Hz. Video, the keyboard matrix, printer status, and port `0xFF` are the Model I devices both presets share. This page repeats those maps. Level II includes 32 KiB of expansion RAM at `0x8000`.
 
 ## Level I memory map
 
@@ -25,7 +25,7 @@ Load alias `rom` is `0x0000`–`0x1000`. Alias `ram` is `0x4000`–`0x5000`. The
 | `0x3800`–`0x3C00` | 1 KiB | Keyboard, same matrix as Level I. |
 | `0x3C00`–`0x4000` | 1 KiB | Video RAM, same 64×16 controller. |
 | `0x4000`–`0x8000` | 16 KiB | Base RAM. |
-| `0x8000`–`0x10000` | 32 KiB | Expansion RAM. Absent until that task. Reads float at `0xFF`. |
+| `0x8000`–`0x10000` | 32 KiB | Expansion RAM. |
 
 Load alias `rom` is `0x0000`–`0x3000`. Alias `ram` is `0x4000`–`0x8000`. The default load address is `rom`.
 
