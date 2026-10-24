@@ -7,7 +7,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::{
-    Bus, Cpu, Device, Keyboard, Overlap, ScreenRegistry, SharedBus, SharedFramebuffer, Tty, Video,
+    Bus, Cpu, Device, HostKey, Keyboard, Overlap, ScreenRegistry, SharedBus, SharedFramebuffer,
+    Tty, Video,
 };
 
 /// Composite machine. `guest_cpu_clock_hz` defaults to `0`.
@@ -161,6 +162,26 @@ impl<C: Cpu> Machine<C> {
     /// The virtual TTY installed by the preset, when it has one.
     pub fn tty(&self) -> Option<Tty> {
         self.tty.clone()
+    }
+
+    /// Interrupt the guest. A TTY machine gets a break on the line. A keyboard
+    /// machine holds Escape, which is BREAK on the TRS-80 matrices, until
+    /// [`Self::release_break`].
+    pub fn raise_break(&mut self) {
+        if let Some(tty) = &self.tty {
+            tty.raise_break();
+            return;
+        }
+        self.key_down(HostKey::Escape.id());
+    }
+
+    /// Release a keyboard break. A TTY break stays pending until the guest
+    /// clears it.
+    pub fn release_break(&mut self) {
+        if self.tty.is_some() {
+            return;
+        }
+        self.key_up(HostKey::Escape.id());
     }
 
     /// Forward a typed character. A machine with no keyboard ignores it.

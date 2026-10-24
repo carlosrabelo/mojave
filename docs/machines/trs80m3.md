@@ -19,23 +19,23 @@ The ROM image is 14 KiB (`0x0000`–`0x3800`) with the latch window punched in. 
 
 | Address | Read | Write |
 | --- | --- | --- |
-| `0x37E0` | last value written, idle 0 | cassette / drive-select latch, stored |
-| `0x37E1` | `0xFF` | disk drive 0 select, stored |
-| `0x37E4` | `0xFF` | cassette drive select, stored |
+| `0x37E0` | ROM byte | cassette / drive-select latch, stored |
+| `0x37E1` | ROM byte | disk drive 0 select, stored |
+| `0x37E4` | ROM byte | cassette drive select, stored |
 | `0x37E8` | `0x3F` when ready; bit 7 set means busy (`0xBF`) | printer data, stored, not printed |
 | `0x37E9` | last printer byte | same store as `0x37E8` |
-| `0x37EC` | `0xFF` (disk idle) | disk command, stored |
-| `0x37ED` | last track | track, stored |
-| `0x37EE` | last sector | sector, stored |
-| `0x37EF` | last data | disk data, stored |
+| `0x37EC` | ROM byte | disk command, stored |
+| `0x37ED` | ROM byte | track, stored |
+| `0x37EE` | ROM byte | sector, stored |
+| `0x37EF` | ROM byte | disk data, stored |
 
-Any other offset in `0x37E0`–`0x37F0` reads the ROM byte and ignores writes. Cassette and disk stay idle: storing a latch does not move a head or a tape. Spec `016` replaces the disk store.
+Any other offset in `0x37E0`–`0x37F0` reads the ROM byte and ignores writes. Cassette and disk latches store a write but a read still returns the ROM byte: the 14 KiB image executes `LD (4177),HL` and `JP 022E` through `0x37E0`–`0x37E4`, and `CALL 021B` at `0x37EB`. The floppy stub lives on ports `0xF0`–`0xF4`. Cassette and disk stay idle: storing a latch does not move a head or a tape. Spec `016` replaces the disk store. The printer at `0x37E8`–`0x37E9` is the live read overlay.
 
 ## Ports
 
 The block `0xE0`–`0x100` is attached with low-byte decode.
 
-- `0xE0`–`0xE3`: read returns the interrupt status. Write sets the mask. Bit 2 of the mask enables the 30 Hz real-time interrupt. A read of port `0xEC` clears the pending RTC bit. Reading `0xE0` does not.
+- `0xE0`–`0xE3`: read returns the interrupt status, active low (0 means the source is asserted). Write sets the mask. Bit 2 of the mask enables the 30 Hz real-time interrupt. A read of port `0xEC` clears the pending RTC bit. Reading `0xE0` does not.
 - `0xE4`–`0xE7`: read returns NMI status, active low (0 means the source is asserted). Write bit 6 enables disk DRQ as NMI, bit 7 enables disk INTRQ as NMI. With the floppy stub, both status bits read as 1 and no NMI fires until the disk-index task, which raises one NMI when the stub's index pulse is asserted and bit 7 was enabled.
 - `0xEC`: write bit 2 selects 32-column mode when set and 64-column mode when clear. Write bit 3 selects the alternate character set when set. A read returns `0xFF` and clears the pending RTC interrupt. The other bits are stored and have no effect until a later spec names them.
 - `0xE8`–`0xEB`: RS-232 stub. `0xE8` read is modem status `0xFF` after reset; write is a master-reset that restores that idle value. `0xE9` stores a baud byte. `0xEA` stores control and reads it back. `0xEB` write stores TX; read returns the last RX byte, 0 after reset. No bits move on the wire.
@@ -62,7 +62,7 @@ A read of `0x3800 | (1 << row)` returns a byte with a bit set where that key is 
 | `0x3840` | ENTER CLEAR BREAK Up Down Left Right SPACE |
 | `0x3880` | left SHIFT, right SHIFT, CONTROL, CAPS LOCK, F1, F2, F3, unused (reads 0) |
 
-CAPS LOCK is a momentary key bit, not a software toggle. Host bridges and host-layout typing use the same three steps as Model I, against this matrix. Either shift key is a modifier. CONTROL is a modifier chord. CAPS LOCK is reported while the key is down.
+CAPS LOCK is a momentary key bit, not a software toggle. Host bridges and host-layout typing use the same three steps as Model I, against this matrix. Either shift key is a modifier. CONTROL is a modifier chord. CAPS LOCK is reported while the key is down. Escape and Pause set BREAK. Host Ctrl+C holds that same key until `C` comes up. A tap that ends before the guest scans the row still reads as down on all-rows probes until the following read of that single row.
 
 ## Clock and interrupt
 

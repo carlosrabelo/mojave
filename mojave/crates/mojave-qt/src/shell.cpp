@@ -103,6 +103,9 @@ protected:
             event->accept();
             return;
         }
+        if (event->key() == Qt::Key_C) {
+            host->release_break();
+        }
         deliver(event->key(), false);
         event->accept();
     }

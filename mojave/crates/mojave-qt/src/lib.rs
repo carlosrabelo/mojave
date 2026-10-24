@@ -34,6 +34,7 @@ mod ffi {
         fn typed_char(self: &mut Host, ch: u32);
         fn reset(self: &mut Host);
         fn tty_break(self: &mut Host);
+        fn release_break(self: &mut Host);
         fn host_quit(self: &Host) -> bool;
         fn start_machine(self: &mut Host, id: &str) -> bool;
         fn frame(self: &mut Host);
@@ -171,10 +172,14 @@ impl Host {
     }
 
     fn tty_break(&mut self) {
-        if let Some(machine) = &self.machine
-            && let Some(tty) = machine.tty()
-        {
-            tty.raise_break();
+        if let Some(machine) = &mut self.machine {
+            machine.raise_break();
+        }
+    }
+
+    fn release_break(&mut self) {
+        if let Some(machine) = &mut self.machine {
+            machine.release_break();
         }
     }
 
@@ -230,12 +235,14 @@ impl Host {
 
     fn frame(&mut self) {
         if let Some(machine) = &mut self.machine {
-            if take_host_break()
-                && let Some(tty) = machine.tty()
-            {
-                tty.raise_break();
+            let pulse = take_host_break();
+            if pulse {
+                machine.raise_break();
             }
             step_for_frame(machine, &mut self.clock, DEFAULT_FRAME_HZ, || false);
+            if pulse {
+                machine.release_break();
+            }
         }
     }
 }
@@ -639,7 +646,10 @@ mod tests {
             (0, 0, 512, 384)
         );
         let wide = super::fit_framebuffer(256, 192, 512, 192);
-        assert_eq!((wide.x, wide.y, wide.width, wide.height), (128, 0, 256, 192));
+        assert_eq!(
+            (wide.x, wide.y, wide.width, wide.height),
+            (128, 0, 256, 192)
+        );
         let tall = super::fit_framebuffer(384, 192, 384, 384);
         assert_eq!((tall.x, tall.y, tall.width, tall.height), (0, 96, 384, 192));
     }

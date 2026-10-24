@@ -6,7 +6,8 @@ use crate::{Cpu, Machine, Memory, Z80};
 /// Model III machine. ROM ignores guest writes. RAM covers `0x4000` through the end.
 ///
 /// The ROM image is 14 KiB. Addresses `0x37E0`–`0x37F0` are the latch window: a
-/// `load` writes those bytes under the window, and an unused offset reads them.
+/// `load` writes those bytes under the window. Cassette and disk offsets store a
+/// write and still read the ROM byte; the printer overlays `0x37E8`–`0x37E9`.
 pub fn machine() -> Machine<Box<dyn Cpu>> {
     let mut machine = Machine::new(Box::new(Z80::new()) as Box<dyn Cpu>);
     machine.set_guest_cpu_clock_hz(2_027_520);
@@ -74,13 +75,13 @@ mod tests {
         assert_eq!(bus.borrow_mut().read(0x37E8), 0x3F);
         assert_eq!(bus.borrow_mut().read(0x37E9), 0x55);
         bus.borrow_mut().write(0x37E0, 0x12);
-        assert_eq!(bus.borrow_mut().read(0x37E0), 0x12);
+        assert_eq!(bus.borrow_mut().read(0x37E0), 0);
         bus.borrow_mut().write(0x37E1, 0x33);
-        assert_eq!(bus.borrow_mut().read(0x37E1), 0xFF);
+        assert_eq!(bus.borrow_mut().read(0x37E1), 0);
         bus.borrow_mut().write(0x37EC, 0x01);
         bus.borrow_mut().write(0x37ED, 0x02);
-        assert_eq!(bus.borrow_mut().read(0x37EC), 0xFF);
-        assert_eq!(bus.borrow_mut().read(0x37ED), 0x02);
+        assert_eq!(bus.borrow_mut().read(0x37EC), 0);
+        assert_eq!(bus.borrow_mut().read(0x37ED), 0);
         bus.borrow_mut().write(0x4000, 0x41);
         assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
         bus.borrow_mut().write(0xFFFF, 0x42);
@@ -152,8 +153,8 @@ mod tests {
         let bus = built.bus();
         bus.borrow_mut().write(0x4000, 0x41);
         bus.borrow_mut().write_port(0x00E0, 0x04);
-        assert_eq!(bus.borrow_mut().read_port(0x00E0), 0);
-        assert_eq!(bus.borrow_mut().read_port(0x01E0), 0);
+        assert_eq!(bus.borrow_mut().read_port(0x00E0), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x01E0), 0xFF);
         bus.borrow_mut().write_port(0x00E4, 0xC0);
         assert_eq!(bus.borrow_mut().read_port(0x00E4), 0xFF);
         bus.borrow_mut().write_port(0x00EC, 0x0C);
@@ -161,7 +162,7 @@ mod tests {
         assert_eq!(bus.borrow_mut().read_port(0x00F0), 0xFF);
         assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
         built.reset();
-        assert_eq!(bus.borrow_mut().read_port(0x00E0), 0);
+        assert_eq!(bus.borrow_mut().read_port(0x00E0), 0xFF);
     }
 
     #[test]
@@ -178,6 +179,11 @@ mod tests {
         assert_eq!(built.bus().borrow_mut().read(0x3880), 0x0C);
         built.key_up(HostKey::CapsLock.id());
         assert_eq!(built.bus().borrow_mut().read(0x3880), 0x04);
+        built.raise_break();
+        assert_eq!(built.bus().borrow_mut().read(0x3840), 0x04);
+        assert_eq!(built.bus().borrow_mut().read(0x3840), 0x04);
+        built.release_break();
+        assert_eq!(built.bus().borrow_mut().read(0x3840), 0);
     }
 
     #[test]
@@ -212,7 +218,7 @@ mod tests {
         built.bus().borrow_mut().write_port(0x00E0, 0x04);
         built.tick(period);
         assert!(built.cpu().int_line());
-        assert_eq!(built.bus().borrow_mut().read_port(0x00E0), 0x04);
+        assert_eq!(built.bus().borrow_mut().read_port(0x00E0), 0xFB);
         built.bus().borrow_mut().read_port(0x00EC);
         built.tick(0);
         assert!(!built.cpu().int_line());

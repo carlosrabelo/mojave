@@ -314,31 +314,31 @@ impl Device for KeyMatrix {
                 }
             }
         }
-        // After a key is seen, Level I waits until every row reads clear.
-        // A tap that arrives during that wait stays stored and does not hold
-        // the wait open. The next probe still sees it.
-        if select.count_ones() > 1 {
-            if rows.awaiting_release {
-                value = 0;
-                for row in 0..8 {
-                    if (select & (1 << row)) != 0 {
-                        value |= rows.held[row];
-                        if let Some(typed) = typed {
-                            value |= typed[row];
-                        }
+        // A tap stays visible on all-rows probes until a single-row scan.
+        // After that scan the guest waits until every row reads clear; a
+        // newer tap stays stored and does not hold that wait open.
+        if select.count_ones() > 1 && rows.awaiting_release {
+            value = 0;
+            for row in 0..8 {
+                if (select & (1 << row)) != 0 {
+                    value |= rows.held[row];
+                    if let Some(typed) = typed {
+                        value |= typed[row];
                     }
                 }
-                if value == 0 {
-                    rows.awaiting_release = false;
-                }
-            } else if value != 0 {
-                rows.awaiting_release = true;
+            }
+            if value == 0 {
+                rows.awaiting_release = false;
             }
         }
         if select.is_power_of_two() {
             let row = select.trailing_zeros() as usize;
-            rows.seen[row] |= rows.held[row] | rows.pending[row];
+            let shown = rows.held[row] | rows.pending[row];
+            rows.seen[row] |= shown;
             rows.pending[row] = 0;
+            if shown != 0 {
+                rows.awaiting_release = true;
+            }
             let scanned = rows.typed.front_mut().is_some_and(|chord| {
                 chord.unseen &= !select;
                 chord.unseen == 0
@@ -490,6 +490,7 @@ mod tests {
         bus.attach_memory(0x3800, 0x3C00, keys.clone()).unwrap();
         keys.key_down(HostKey::C.id());
         keys.key_up(HostKey::C.id());
+        assert_eq!(bus.read(0x387F), 0x08);
         assert_eq!(bus.read(0x387F), 0x08);
         assert_eq!(bus.read(0x3801), 0x08);
         assert_eq!(bus.read(0x387F), 0);

@@ -2,7 +2,7 @@
 
 use mojave_core::{Cpu, DirtyRect, Framebuffer, Machine, SharedFramebuffer};
 use mojave_session::{
-    Clock, DEFAULT_FRAME_HZ, install_host_signals, step_for_frame, take_host_break, take_host_quit,
+    Clock, DEFAULT_FRAME_HZ, install_host_signals, take_host_break, take_host_quit,
 };
 use sdl2::pixels::PixelFormatEnum;
 use sdl2::rect::Rect;
@@ -80,6 +80,7 @@ pub(crate) fn show(
     let mut first = true;
     let mut presented = 0u32;
     let mut shown = None;
+    let mut pulse_break = false;
     loop {
         if let Limit::Frames(max) = limit
             && presented >= max
@@ -89,19 +90,40 @@ pub(crate) fn show(
         if take_host_quit() {
             return shown.ok_or_else(|| "window closed before a frame".to_string());
         }
-        for event in pump.poll_iter() {
-            if take_event(machine.as_deref_mut(), &event) {
+        let spent = if let Some(guest) = machine.as_deref_mut() {
+            if poll_events(Some(&mut *guest), &mut pump, &mut pulse_break) {
                 return shown.ok_or_else(|| "window closed before a frame".to_string());
             }
-        }
-        if let Some(guest) = machine.as_deref_mut() {
-            if take_host_break()
-                && let Some(tty) = guest.tty()
-            {
-                tty.raise_break();
+            let budget = clock.cycles_per_frame(DEFAULT_FRAME_HZ);
+            let mut spent = 0;
+            let mut until_poll = 0u32;
+            while spent < budget {
+                if until_poll == 0 && poll_events(Some(&mut *guest), &mut pump, &mut pulse_break) {
+                    return shown.ok_or_else(|| "window closed before a frame".to_string());
+                }
+                until_poll += 1;
+                if until_poll >= 32 {
+                    until_poll = 0;
+                }
+                if guest.cpu().halted() {
+                    let rest = budget - spent;
+                    guest.tick(rest);
+                    spent = budget;
+                    break;
+                }
+                spent = spent.saturating_add(guest.step());
             }
-            step_for_frame(guest, &mut clock, DEFAULT_FRAME_HZ, || false);
-        }
+            guest.refresh();
+            if pulse_break {
+                guest.release_break();
+                pulse_break = false;
+            }
+            spent
+        } else if poll_events::<Box<dyn Cpu>>(None, &mut pump, &mut pulse_break) {
+            return shown.ok_or_else(|| "window closed before a frame".to_string());
+        } else {
+            0
+        };
         {
             let mut frame = screen.borrow_mut();
             if let Some(rect) = take_upload(&mut frame, first) {
@@ -123,9 +145,42 @@ pub(crate) fn show(
             first = false;
         }
         canvas.present();
+        let mut closed = false;
+        clock.pace_while(spent, || {
+            if poll_events(machine.as_deref_mut(), &mut pump, &mut pulse_break) {
+                closed = true;
+                return true;
+            }
+            false
+        });
+        if closed {
+            return shown.ok_or_else(|| "window closed before a frame".to_string());
+        }
         presented += 1;
     }
     shown.ok_or_else(|| "no frame was presented".to_string())
+}
+
+fn poll_events<C: Cpu>(
+    mut machine: Option<&mut Machine<C>>,
+    pump: &mut sdl2::EventPump,
+    pulse_break: &mut bool,
+) -> bool {
+    for event in pump.poll_iter() {
+        if take_event(machine.as_deref_mut(), &event) {
+            return true;
+        }
+    }
+    if take_host_quit() {
+        return true;
+    }
+    if take_host_break()
+        && let Some(guest) = machine
+    {
+        guest.raise_break();
+        *pulse_break = true;
+    }
+    false
 }
 
 fn upload(texture: &mut Texture, screen: &Framebuffer, rect: DirtyRect) -> Result<(), String> {

@@ -36,10 +36,20 @@ pub(crate) fn take_event<C: Cpu>(machine: Option<&mut Machine<C>>, event: &Event
             repeat: false,
             ..
         } if keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD) => {
-            if let Some(machine) = machine
-                && let Some(tty) = machine.tty()
-            {
-                tty.raise_break();
+            if let Some(machine) = machine {
+                machine.raise_break();
+            }
+            false
+        }
+        Event::KeyUp {
+            scancode: Some(Scancode::C),
+            ..
+        } => {
+            if let Some(machine) = machine {
+                machine.release_break();
+                if let Some(key) = host_key(Scancode::C) {
+                    machine.key_up(key.id());
+                }
             }
             false
         }
@@ -366,6 +376,35 @@ mod tests {
         assert!(edges.borrow().is_empty());
         assert_eq!(machine.bus().borrow_mut().read(0x1001), 0x06);
         bus_write_status_clears_break(&mut machine);
+    }
+
+    #[test]
+    fn ctrl_c_holds_break_until_c_is_released() {
+        let mut model_iii = Registry::builtin()
+            .lookup("trs80m3")
+            .expect("preset")
+            .machine();
+        let ctrl_c = Event::KeyDown {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Some(Keycode::C),
+            scancode: Some(Scancode::C),
+            keymod: Mod::LCTRLMOD,
+            repeat: false,
+        };
+        assert!(!take_event(Some(&mut model_iii), &ctrl_c));
+        assert_eq!(model_iii.bus().borrow_mut().read(0x3840), 0x04);
+        assert_eq!(model_iii.bus().borrow_mut().read(0x3840), 0x04);
+        let up = Event::KeyUp {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Some(Keycode::C),
+            scancode: Some(Scancode::C),
+            keymod: Mod::LCTRLMOD,
+            repeat: false,
+        };
+        assert!(!take_event(Some(&mut model_iii), &up));
+        assert_eq!(model_iii.bus().borrow_mut().read(0x3840), 0);
     }
 
     fn bus_write_status_clears_break(machine: &mut Machine<Idle>) {

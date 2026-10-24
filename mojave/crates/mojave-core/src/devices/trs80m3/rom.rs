@@ -7,7 +7,8 @@ const PAGE: usize = 0x0400;
 const READY: u8 = 0x3F;
 const BUSY: u8 = 0xBF;
 
-/// Read-only ROM image. Used latch offsets overlay that image.
+/// Read-only ROM image. The printer at `0x37E8`–`0x37E9` overlays that image;
+/// cassette and disk latches store a write but still read as ROM.
 pub struct Rom {
     data: Vec<u8>,
     select: u8,
@@ -64,8 +65,6 @@ impl Default for Rom {
 impl Device for Rom {
     fn read(&mut self, address: u16) -> u8 {
         match address {
-            0x37E0 => self.select,
-            0x37E1 | 0x37E4 | 0x37EC => 0xFF,
             0x37E8 => {
                 if self.printer_busy {
                     BUSY
@@ -74,9 +73,6 @@ impl Device for Rom {
                 }
             }
             0x37E9 => self.printer,
-            0x37ED => self.track,
-            0x37EE => self.sector,
-            0x37EF => self.disk,
             _ => self.data.get(usize::from(address)).copied().unwrap_or(0),
         }
     }
@@ -139,13 +135,36 @@ mod tests {
     fn unused_window_offset_returns_the_loaded_rom_byte() {
         let mut rom = Rom::new();
         let mut image = vec![0; super::SIZE];
+        image[0x37E0] = 0x77;
+        image[0x37E1] = 0x41;
         image[0x37E2] = 0x5A;
+        image[0x37E4] = 0x02;
         image[0x37E8] = 0x99;
+        image[0x37EB] = 0xCD;
+        image[0x37EC] = 0x1B;
+        image[0x37ED] = 0x02;
+        image[0x37EE] = 0x21;
+        image[0x37EF] = 0x02;
         rom.load(0, &image);
         assert_eq!(rom.read(0x37E2), 0x5A);
         rom.write(0x37E2, 0x00);
         assert_eq!(rom.read(0x37E2), 0x5A);
         assert_eq!(rom.read(0x37E8), 0x3F);
+        rom.write(0x37E0, 0x12);
+        rom.write(0x37E1, 0x33);
+        rom.write(0x37E4, 0x44);
+        rom.write(0x37EC, 0xFF);
+        rom.write(0x37ED, 0x01);
+        rom.write(0x37EE, 0x03);
+        rom.write(0x37EF, 0x04);
+        assert_eq!(rom.read(0x37E0), 0x77);
+        assert_eq!(rom.read(0x37E1), 0x41);
+        assert_eq!(rom.read(0x37E4), 0x02);
+        assert_eq!(rom.read(0x37EB), 0xCD);
+        assert_eq!(rom.read(0x37EC), 0x1B);
+        assert_eq!(rom.read(0x37ED), 0x02);
+        assert_eq!(rom.read(0x37EE), 0x21);
+        assert_eq!(rom.read(0x37EF), 0x02);
     }
 
     #[test]
@@ -153,22 +172,22 @@ mod tests {
         let mut rom = Rom::new();
         assert_eq!(rom.read(0x37E0), 0);
         rom.write(0x37E0, 0x12);
-        assert_eq!(rom.read(0x37E0), 0x12);
+        assert_eq!(rom.read(0x37E0), 0);
         rom.write(0x37E1, 0x33);
         assert_eq!(rom.stored(0x37E1), Some(0x33));
-        assert_eq!(rom.read(0x37E1), 0xFF);
+        assert_eq!(rom.read(0x37E1), 0);
         rom.write(0x37E4, 0x44);
         assert_eq!(rom.stored(0x37E4), Some(0x44));
-        assert_eq!(rom.read(0x37E4), 0xFF);
+        assert_eq!(rom.read(0x37E4), 0);
         rom.write(0x37EC, 0x55);
         assert_eq!(rom.stored(0x37EC), Some(0x55));
-        assert_eq!(rom.read(0x37EC), 0xFF);
+        assert_eq!(rom.read(0x37EC), 0);
         rom.write(0x37ED, 0x01);
         rom.write(0x37EE, 0x02);
         rom.write(0x37EF, 0x03);
-        assert_eq!(rom.read(0x37ED), 0x01);
-        assert_eq!(rom.read(0x37EE), 0x02);
-        assert_eq!(rom.read(0x37EF), 0x03);
+        assert_eq!(rom.read(0x37ED), 0);
+        assert_eq!(rom.read(0x37EE), 0);
+        assert_eq!(rom.read(0x37EF), 0);
         rom.write(0x37E8, 0x41);
         assert_eq!(rom.read(0x37E8), 0x3F);
         assert_eq!(rom.read(0x37E9), 0x41);

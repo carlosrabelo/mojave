@@ -45,14 +45,28 @@ impl Clock {
     /// An unlimited clock returns without sleeping. A run that is already
     /// behind the guest clock returns without sleeping.
     pub fn pace(&mut self, cycles: u32) {
+        self.pace_while(cycles, || false);
+    }
+
+    /// Like [`Self::pace`], but wakes about every 2 ms so `wait` can run.
+    ///
+    /// `wait` returning true ends the sleep early. The cycles are still
+    /// accounted.
+    pub fn pace_while(&mut self, cycles: u32, mut wait: impl FnMut() -> bool) {
         self.cycles += u64::from(cycles);
         if self.hz == 0 {
             return;
         }
-        let target = target_elapsed(self.cycles, self.hz);
-        let elapsed = self.started.elapsed();
-        if let Some(delay) = target.checked_sub(elapsed) {
-            thread::sleep(delay);
+        loop {
+            let target = target_elapsed(self.cycles, self.hz);
+            let elapsed = self.started.elapsed();
+            let Some(delay) = target.checked_sub(elapsed) else {
+                return;
+            };
+            if wait() {
+                return;
+            }
+            thread::sleep(delay.min(Duration::from_millis(2)));
         }
     }
 }
@@ -70,6 +84,14 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::Clock;
+
+    #[test]
+    fn pace_while_stops_when_wait_returns_true() {
+        let mut clock = Clock::new(1_000_000);
+        let started = Instant::now();
+        clock.pace_while(1_000_000, || true);
+        assert!(started.elapsed() < Duration::from_millis(50));
+    }
 
     #[test]
     fn pace_on_a_zero_hz_clock_does_not_sleep() {

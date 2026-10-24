@@ -3,8 +3,8 @@
 use crate::framebuffer::Framebuffer;
 use crate::{SharedBus, Video as VideoDraw};
 
-use super::glyph;
 use super::Ports;
+use super::glyph;
 
 const COLUMNS: u16 = 64;
 const WIDE_COLUMNS: u16 = 32;
