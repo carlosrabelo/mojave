@@ -1,6 +1,6 @@
 //! TRS-80 Model I Level I. 4 KiB of ROM, video RAM, and 4 KiB of RAM.
 
-use crate::devices::trs80m1::{Printer, Video};
+use crate::devices::trs80m1::{PortFf, Printer, Video};
 use crate::{Cpu, Machine, Memory, Z80};
 
 /// Level I machine. ROM ignores guest writes. RAM covers `0x4000`–`0x5000`.
@@ -20,6 +20,13 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x4000, 0x5000, Memory::new(0x1000, false))
         .expect("ram");
+    let port = PortFf::new();
+    machine
+        .bus()
+        .borrow_mut()
+        .attach_port(0x00FF, 0x0100, false, port.clone())
+        .expect("port");
+    machine.add_owned_device(port);
     machine
 }
 
@@ -47,5 +54,31 @@ mod tests {
         assert_eq!(bus.borrow_mut().read(0x37E8), 0x3F);
         assert_eq!(bus.borrow_mut().read(0x37E7), 0xFF);
         assert_eq!(bus.borrow_mut().read(0x37E9), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x00FF), 0xC0);
+        bus.borrow_mut().write_port(0x00FF, 0x08);
+        assert_eq!(bus.borrow_mut().read_port(0x00FF), 0x80);
+        bus.borrow_mut().write_port(0x01FF, 0x00);
+        assert_eq!(bus.borrow_mut().read_port(0x00FF), 0x80);
+    }
+
+    #[test]
+    fn port_ff_bit_3_is_stored_and_the_picture_stays_64_columns() {
+        use crate::ScreenRegistry;
+
+        let mut built = machine();
+        let mut screens = ScreenRegistry::new();
+        built.request_screen(&mut screens, Some("main"), 384, 192);
+        let bus = built.bus();
+        bus.borrow_mut().write(0x3C00, 0x41);
+        bus.borrow_mut().write(0x3C01, 0x20);
+        bus.borrow_mut().write_port(0x00FF, 0x08);
+        built.refresh();
+        let screen = built.screen().unwrap();
+        let screen = screen.borrow();
+        assert_eq!(screen.get_pixel(3, 1), 0xFFFF_FFFF);
+        assert_eq!(screen.get_pixel(6, 1), 0xFF00_0000);
+        drop(screen);
+        built.reset();
+        assert_eq!(built.bus().borrow_mut().read_port(0x00FF), 0xC0);
     }
 }
