@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::devices::sinclair::{Cassette, KeyMatrix};
+use crate::devices::sinclair::{Bridge, Cassette, KeyMatrix};
 use crate::devices::zx80::{CLOCK_HZ, FRAME_HZ, PortFe, Video};
 use crate::{Cpu, Device, Machine, Memory, Z80};
 
@@ -51,6 +51,7 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine.attach_device(0xC000, 0xC400, ram).expect("mirror");
     machine.set_video(Video);
     let keys = KeyMatrix::new();
+    machine.set_keyboard(Bridge::new(keys.clone()));
     let port = PortFe::new(keys, Cassette::new());
     machine
         .bus()
@@ -102,5 +103,18 @@ mod tests {
         assert_eq!(bus.borrow_mut().read(0x8000), 0xFF);
         assert_eq!(bus.borrow_mut().read_port(0xFEFE), 0xFF);
         assert_eq!(bus.borrow_mut().read_port(0x00FE), 0xFF);
+    }
+
+    #[test]
+    fn a_host_z_clears_bit_3_on_port_fe() {
+        use crate::HostKey;
+
+        let mut built = machine();
+        built.key_down(HostKey::Z.id());
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xF7);
+        built.key_up(HostKey::Z.id());
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
+        built.key_down(HostKey::Escape.id());
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
     }
 }

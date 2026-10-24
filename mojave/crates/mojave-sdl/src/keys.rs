@@ -407,6 +407,34 @@ mod tests {
         assert_eq!(model_iii.bus().borrow_mut().read(0x3840), 0);
     }
 
+    #[test]
+    fn a_zx80_z_clears_bit_3_on_port_fe() {
+        let mut built = Registry::builtin()
+            .lookup("zx80")
+            .expect("preset")
+            .machine();
+        let down = Event::KeyDown {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Some(Keycode::Z),
+            scancode: Some(Scancode::Z),
+            keymod: Mod::empty(),
+            repeat: false,
+        };
+        assert!(!take_event(Some(&mut built), &down));
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xF7);
+        let up = Event::KeyUp {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Some(Keycode::Z),
+            scancode: Some(Scancode::Z),
+            keymod: Mod::empty(),
+            repeat: false,
+        };
+        assert!(!take_event(Some(&mut built), &up));
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
+    }
+
     fn bus_write_status_clears_break(machine: &mut Machine<Idle>) {
         machine.bus().borrow_mut().write(0x1001, 0);
         assert_eq!(machine.bus().borrow_mut().read(0x1001), 0x02);
