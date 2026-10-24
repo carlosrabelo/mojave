@@ -114,6 +114,42 @@ mod tests {
     }
 
     #[test]
+    fn port_ff_bit_3_draws_even_columns_at_double_width() {
+        use crate::ScreenRegistry;
+
+        let mut built = machine();
+        let mut screens = ScreenRegistry::new();
+        built.request_screen(&mut screens, Some("main"), 384, 192);
+        let bus = built.bus();
+        bus.borrow_mut().write(0x3C00, 0x41);
+        bus.borrow_mut().write(0x3C01, 0x81);
+        built.refresh();
+        {
+            let screen = built.screen().unwrap();
+            let screen = screen.borrow();
+            assert_eq!(screen.get_pixel(3, 1), 0xFFFF_FFFF);
+            assert_eq!(screen.get_pixel(6, 0), 0xFFFF_FFFF);
+        }
+        bus.borrow_mut().write_port(0x00FF, 0x08);
+        built.refresh();
+        {
+            let screen = built.screen().unwrap();
+            let screen = screen.borrow();
+            assert_eq!(screen.get_pixel(6, 1), 0xFFFF_FFFF);
+            assert_eq!(screen.get_pixel(7, 1), 0xFFFF_FFFF);
+            assert_eq!(screen.get_pixel(3, 1), 0xFF00_0000);
+            assert_eq!(screen.get_pixel(6, 0), 0xFF00_0000);
+        }
+        built.reset();
+        assert_eq!(built.bus().borrow_mut().read_port(0x00FF), 0xC0);
+        built.refresh();
+        let screen = built.screen().unwrap();
+        let screen = screen.borrow();
+        assert_eq!(screen.get_pixel(3, 1), 0xFFFF_FFFF);
+        assert_eq!(screen.get_pixel(6, 0), 0xFFFF_FFFF);
+    }
+
+    #[test]
     fn a_host_a_sets_bit_1_at_3801() {
         use crate::HostKey;
 
