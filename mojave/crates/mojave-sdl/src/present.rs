@@ -1,7 +1,9 @@
 //! One SDL window on screen `main`.
 
 use mojave_core::{Cpu, DirtyRect, Framebuffer, Machine, SharedFramebuffer};
-use mojave_session::{Clock, DEFAULT_FRAME_HZ, step_for_frame};
+use mojave_session::{
+    Clock, DEFAULT_FRAME_HZ, install_host_signals, step_for_frame, take_host_break, take_host_quit,
+};
 use sdl2::pixels::PixelFormatEnum;
 use sdl2::rect::Rect;
 use sdl2::render::{Canvas, Texture};
@@ -67,6 +69,7 @@ pub(crate) fn show(
         )
         .map_err(|err| err.to_string())?;
     let mut pump = sdl.event_pump()?;
+    install_host_signals();
     let mut clock = Clock::new(
         machine
             .as_ref()
@@ -83,12 +86,20 @@ pub(crate) fn show(
         {
             break;
         }
+        if take_host_quit() {
+            return shown.ok_or_else(|| "window closed before a frame".to_string());
+        }
         for event in pump.poll_iter() {
             if take_event(machine.as_deref_mut(), &event) {
                 return shown.ok_or_else(|| "window closed before a frame".to_string());
             }
         }
         if let Some(guest) = machine.as_deref_mut() {
+            if take_host_break()
+                && let Some(tty) = guest.tty()
+            {
+                tty.raise_break();
+            }
             step_for_frame(guest, &mut clock, DEFAULT_FRAME_HZ, || false);
         }
         {

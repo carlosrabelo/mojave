@@ -2,7 +2,7 @@ MAKEFLAGS += --no-print-directory
 
 .DEFAULT_GOAL := help
 
-.PHONY: build check clean coverage fmt help install install-system lint quality run run-qt run-sdl test test-all test-changed test-fast uninstall uninstall-system
+.PHONY: build check clean coverage fmt help install install-system install-tools lint quality run run-qt run-sdl test test-all test-changed test-fast uninstall uninstall-system
 
 ifneq ($(filter run run-qt run-sdl,$(firstword $(MAKECMDGOALS))),)
   RUN_ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
@@ -35,6 +35,9 @@ install: ## Install the release binary to ~/.local/bin
 
 install-system: ## Install the release binary to /usr/local/bin
 	@SYSTEM=1 ./.make/install.sh
+
+install-tools: ## Install Z80 and 6502 assemblers from apt
+	@./.make/install-tools.sh
 
 uninstall: ## Remove the binary from ~/.local/bin
 	@./.make/uninstall.sh

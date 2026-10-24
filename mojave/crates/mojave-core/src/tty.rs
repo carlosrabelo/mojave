@@ -11,6 +11,7 @@ use crate::{Device, PortDevice};
 const CAPACITY: usize = 256;
 const STATUS_RX_READY: u8 = 0x01;
 const STATUS_TX_READY: u8 = 0x02;
+const STATUS_BREAK: u8 = 0x04;
 
 struct Fifo {
     data: [u8; CAPACITY],
@@ -59,6 +60,7 @@ impl Fifo {
 struct Buffers {
     rx: Fifo,
     tx: Fifo,
+    break_pending: bool,
 }
 
 /// Two 256-byte circular buffers. Clones share them.
@@ -74,6 +76,7 @@ impl Tty {
             inner: Rc::new(RefCell::new(Buffers {
                 rx: Fifo::new(),
                 tx: Fifo::new(),
+                break_pending: false,
             })),
         }
     }
@@ -83,16 +86,28 @@ impl Tty {
         self.inner.borrow_mut().rx.push(byte)
     }
 
+    /// Bytes that still fit in RX.
+    pub fn rx_free(&self) -> usize {
+        CAPACITY - self.inner.borrow().rx.len
+    }
+
     /// Pop one guest byte from TX. `None` when TX is empty.
     pub fn pop_tx(&self) -> Option<u8> {
         self.inner.borrow_mut().tx.pop()
     }
 
-    /// Clear RX and TX.
+    /// Ask the guest to stop a running program. Status bit 2 stays set until
+    /// the guest writes the status register.
+    pub fn raise_break(&self) {
+        self.inner.borrow_mut().break_pending = true;
+    }
+
+    /// Clear RX, TX, and a pending break.
     pub fn reset(&self) {
         let mut buffers = self.inner.borrow_mut();
         buffers.rx.clear();
         buffers.tx.clear();
+        buffers.break_pending = false;
     }
 
     fn read_register(&self, address: u16) -> u8 {
@@ -107,14 +122,19 @@ impl Tty {
         if buffers.tx.len != CAPACITY {
             status |= STATUS_TX_READY;
         }
+        if buffers.break_pending {
+            status |= STATUS_BREAK;
+        }
         status
     }
 
     fn write_register(&self, address: u16, value: u8) {
+        let mut buffers = self.inner.borrow_mut();
         if (address & 1) != 0 {
+            buffers.break_pending = false;
             return;
         }
-        self.inner.borrow_mut().tx.push(value);
+        buffers.tx.push(value);
     }
 }
 
@@ -218,5 +238,25 @@ mod tests {
         assert_eq!(bus.borrow_mut().read(0x1000), 0);
         assert_eq!(tty.pop_tx(), None);
         assert_eq!(bus.borrow_mut().read_port(0x01), 0x02);
+        assert_eq!(tty.rx_free(), 256);
+        assert!(tty.push_rx(0x01));
+        assert_eq!(tty.rx_free(), 255);
+    }
+
+    #[test]
+    fn status_bit_2_is_break_and_a_status_write_clears_it() {
+        let (tty, bus) = mapped();
+        assert_eq!(bus.borrow_mut().read(0x1001), 0x02);
+        tty.raise_break();
+        assert_eq!(bus.borrow_mut().read(0x1001), 0x06);
+        assert_eq!(bus.borrow_mut().read_port(0x01), 0x06);
+        bus.borrow_mut().write(0x1001, 0);
+        assert_eq!(bus.borrow_mut().read(0x1001), 0x02);
+        tty.raise_break();
+        bus.borrow_mut().write_port(0x01, 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x01), 0x02);
+        tty.raise_break();
+        Device::reset(&mut tty.clone());
+        assert_eq!(bus.borrow_mut().read(0x1001), 0x02);
     }
 }

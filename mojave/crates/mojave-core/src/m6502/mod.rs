@@ -1,8 +1,6 @@
 //! MOS 6502. Addressing, dispatch, loads, stores, transfers, ALU, compare, `BIT`,
-//! increment, decrement, shifts, jumps, branches, flags, interrupts, and the
-//! unofficial NMOS opcodes are real.
-//!
-//! `PHA`, `PHP`, `PLA`, and `PLP` keep the placeholder effect.
+//! increment, decrement, shifts, jumps, branches, stack, flags, interrupts, and
+//! the unofficial NMOS opcodes are real.
 
 use crate::{Cpu, Register, SharedBus};
 

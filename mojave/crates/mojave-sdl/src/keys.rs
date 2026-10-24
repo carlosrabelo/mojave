@@ -2,7 +2,7 @@
 
 use mojave_core::{Cpu, HostKey, Machine};
 use sdl2::event::{Event, WindowEvent};
-use sdl2::keyboard::Scancode;
+use sdl2::keyboard::{Mod, Scancode};
 
 /// `true` when the window was closed.
 pub(crate) fn take_event<C: Cpu>(machine: Option<&mut Machine<C>>, event: &Event) -> bool {
@@ -30,6 +30,19 @@ pub(crate) fn take_event<C: Cpu>(machine: Option<&mut Machine<C>>, event: &Event
             scancode: Some(Scancode::F12),
             ..
         } => false,
+        Event::KeyDown {
+            scancode: Some(Scancode::C),
+            keymod,
+            repeat: false,
+            ..
+        } if keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD) => {
+            if let Some(machine) = machine
+                && let Some(tty) = machine.tty()
+            {
+                tty.raise_break();
+            }
+            false
+        }
         Event::KeyDown {
             scancode: Some(code),
             ..
@@ -299,5 +312,35 @@ mod tests {
             &key(Scancode::LCtrl, false)
         ));
         assert_eq!(model_i.bus().borrow_mut().read(0x3840), 0x27);
+    }
+
+    #[test]
+    fn ctrl_c_raises_tty_break_and_does_not_close_the_window() {
+        use mojave_core::Tty;
+
+        let edges = Rc::new(RefCell::new(Vec::new()));
+        let tty = Tty::new();
+        let mut machine = machine(Rc::clone(&edges), Rc::new(Cell::new(0)));
+        machine
+            .attach_device(0x1000, 0x1002, tty.clone())
+            .expect("tty");
+        machine.set_tty(tty);
+        let ctrl_c = Event::KeyDown {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Some(Keycode::C),
+            scancode: Some(Scancode::C),
+            keymod: Mod::LCTRLMOD,
+            repeat: false,
+        };
+        assert!(!take_event(Some(&mut machine), &ctrl_c));
+        assert!(edges.borrow().is_empty());
+        assert_eq!(machine.bus().borrow_mut().read(0x1001), 0x06);
+        bus_write_status_clears_break(&mut machine);
+    }
+
+    fn bus_write_status_clears_break(machine: &mut Machine<Idle>) {
+        machine.bus().borrow_mut().write(0x1001, 0);
+        assert_eq!(machine.bus().borrow_mut().read(0x1001), 0x02);
     }
 }

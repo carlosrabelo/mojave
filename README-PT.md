@@ -14,6 +14,7 @@ Emulador de vários computadores de 8 bits, com o tempo contado em ciclos do pro
 ## Pré-requisitos
 
 - **Rust** — toolchain estável com `cargo`, `rustfmt` e `clippy`; [instalação](https://rustup.rs/)
+- **Assemblers de guest** (opcional) — `z80asm` e `cc65` via `make install-tools`
 
 ## Instalação
 
@@ -45,6 +46,8 @@ Execute o shell Qt com `make run-qt`. Os argumentos depois de `--` são os argum
 make run-qt -- --help
 ```
 
+Interrompa o programa do convidado com Ctrl+C (break do TTY). Pare o emulador com Ctrl+\ no CLI headless, ou fechando a janela SDL ou Qt. F12 reinicia a máquina nessas janelas.
+
 ## Estrutura do Projeto
 
 ```
@@ -75,6 +78,7 @@ make run-sdl -- --help   # Run the SDL window
 make run-qt -- --help    # Run the Qt shell
 make install             # Copy the release binary to ~/.local/bin
 make install-system      # Copy the release binary to /usr/local/bin
+make install-tools       # Install Z80 and 6502 assemblers from apt
 make uninstall           # Remove the binary from ~/.local/bin
 make uninstall-system    # Remove the binary from /usr/local/bin
 make clean               # Remove target/

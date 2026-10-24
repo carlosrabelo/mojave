@@ -1,6 +1,8 @@
-//! Official handlers. `PHA`, `PHP`, `PLA`, and `PLP` keep the placeholder effect.
+//! Official handlers.
 use super::alu::set_nz;
-use super::{AddressMode, FLAG_C, FLAG_D, FLAG_I, FLAG_N, FLAG_V, FLAG_Z, M6502, pull, push};
+use super::{
+    AddressMode, FLAG_B, FLAG_C, FLAG_D, FLAG_I, FLAG_N, FLAG_V, FLAG_Z, M6502, pull, push,
+};
 
 pub(super) fn nop(_cpu: &mut M6502) -> u32 {
     2
@@ -232,6 +234,26 @@ pub(super) fn flag(cpu: &mut M6502) -> u32 {
     2
 }
 
-pub(super) fn stack(_cpu: &mut M6502) -> u32 {
-    2
+pub(super) fn stack(cpu: &mut M6502) -> u32 {
+    match cpu.opcode {
+        0x48 => {
+            push(cpu, cpu.a);
+            3
+        }
+        0x08 => {
+            push(cpu, cpu.p | FLAG_B | 0x20);
+            3
+        }
+        0x68 => {
+            cpu.a = pull(cpu);
+            set_nz(cpu, cpu.a);
+            4
+        }
+        0x28 => {
+            let pulled = pull(cpu);
+            cpu.p = (pulled | 0x20) & !FLAG_B;
+            4
+        }
+        _ => 2,
+    }
 }

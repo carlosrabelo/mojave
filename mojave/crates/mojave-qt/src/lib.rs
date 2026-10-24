@@ -7,7 +7,8 @@ use std::io::Write;
 use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
 use mojave_core::{Cpu, HostKey, Machine, ScreenRegistry, SharedFramebuffer};
 use mojave_session::{
-    Clock, Contract, DEFAULT_FRAME_HZ, Registry, Roms, apply_load_bins_for, step_for_frame,
+    Clock, Contract, DEFAULT_FRAME_HZ, Registry, Roms, apply_load_bins_for, install_host_signals,
+    step_for_frame, take_host_break, take_host_quit,
 };
 
 #[allow(dead_code)]
@@ -32,6 +33,8 @@ mod ffi {
         fn key_up(self: &mut Host, key: u16);
         fn typed_char(self: &mut Host, ch: u32);
         fn reset(self: &mut Host);
+        fn tty_break(self: &mut Host);
+        fn host_quit(self: &Host) -> bool;
         fn start_machine(self: &mut Host, id: &str) -> bool;
         fn frame(self: &mut Host);
         fn host_key_from_qt(code: u32) -> u16;
@@ -110,6 +113,7 @@ impl Host {
         let screen = screens.request("main", DEFAULT_WIDTH, DEFAULT_HEIGHT);
         screen.borrow_mut().fill_snow();
         let ids = registry.ids().map(str::to_string).collect();
+        install_host_signals();
         Self {
             screens,
             screen,
@@ -166,6 +170,18 @@ impl Host {
         }
     }
 
+    fn tty_break(&mut self) {
+        if let Some(machine) = &self.machine
+            && let Some(tty) = machine.tty()
+        {
+            tty.raise_break();
+        }
+    }
+
+    fn host_quit(&self) -> bool {
+        take_host_quit()
+    }
+
     fn typed_char(&mut self, ch: u32) {
         let Some(ch) = char::from_u32(ch) else {
             return;
@@ -214,6 +230,11 @@ impl Host {
 
     fn frame(&mut self) {
         if let Some(machine) = &mut self.machine {
+            if take_host_break()
+                && let Some(tty) = machine.tty()
+            {
+                tty.raise_break();
+            }
             step_for_frame(machine, &mut self.clock, DEFAULT_FRAME_HZ, || false);
         }
     }

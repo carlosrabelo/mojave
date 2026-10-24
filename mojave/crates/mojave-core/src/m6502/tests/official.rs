@@ -1,4 +1,4 @@
-use super::super::table::{BRANCHES, FLAGS, INC_DECS, LOADS, SHIFTS, STORES};
+use super::super::table::{BRANCHES, FLAGS, INC_DECS, LOADS, SHIFTS, STACKS, STORES};
 use super::{flags_of, plant, ready, run, value};
 use crate::Cpu;
 
@@ -640,6 +640,63 @@ fn flag_ops_change_only_the_named_bit() {
     }
     seen.sort_unstable();
     assert_eq!(seen, FLAGS);
+}
+
+#[test]
+fn stack_ops_push_and_pull_a_and_p() {
+    let mut seen = Vec::new();
+
+    let (mut cpu, cycles) = run(&[0x48], 0x11, 0x22, 0x80, 0xFF, 0x01, &[]);
+    seen.push(0x48);
+    assert_eq!(cycles, 3);
+    assert_eq!(cpu.pc, 0x1001);
+    assert_eq!(value(&cpu, "SP"), 0xFE);
+    assert_eq!(value(&cpu, "A"), 0x80);
+    assert_eq!(value(&cpu, "P"), 0x21);
+    assert_eq!(value(&cpu, "X"), 0x11);
+    assert_eq!(value(&cpu, "Y"), 0x22);
+    assert_eq!(cpu.read_byte(0x01FF), 0x80);
+    plant(&mut cpu, 0x1001, &[0x68]);
+    seen.push(0x68);
+    assert_eq!(cpu.step(), 4);
+    assert_eq!(cpu.pc, 0x1002);
+    assert_eq!(value(&cpu, "A"), 0x80);
+    assert_eq!(value(&cpu, "SP"), 0xFF);
+    assert_eq!(value(&cpu, "P"), 0xA1);
+
+    let (mut cpu, _) = run(&[0x48], 0x11, 0x22, 0x00, 0xFF, 0x01, &[]);
+    plant(&mut cpu, 0x1001, &[0x68]);
+    assert_eq!(cpu.step(), 4);
+    assert_eq!(value(&cpu, "A"), 0);
+    assert_eq!(value(&cpu, "P"), 0x23);
+
+    let (mut cpu, cycles) = run(&[0x48], 0x11, 0x22, 0x33, 0x00, 0x41, &[]);
+    assert_eq!(cycles, 3);
+    assert_eq!(value(&cpu, "SP"), 0xFF);
+    assert_eq!(cpu.read_byte(0x0100), 0x33);
+
+    let (mut cpu, cycles) = run(&[0x08], 0x11, 0x22, 0x33, 0xFF, 0x80, &[]);
+    seen.push(0x08);
+    assert_eq!(cycles, 3);
+    assert_eq!(value(&cpu, "SP"), 0xFE);
+    assert_eq!(value(&cpu, "P"), 0xA0);
+    assert_eq!(cpu.read_byte(0x01FF), 0xB0);
+    plant(&mut cpu, 0x1001, &[0x28]);
+    seen.push(0x28);
+    assert_eq!(cpu.step(), 4);
+    assert_eq!(value(&cpu, "SP"), 0xFF);
+    assert_eq!(value(&cpu, "P"), 0xA0);
+    assert_eq!(value(&cpu, "A"), 0x33);
+
+    let (cpu, cycles) = run(&[0x28], 0x11, 0x22, 0x33, 0xFE, 0x00, &[(0x01FF, 0x03)]);
+    assert_eq!(cycles, 4);
+    assert_eq!(value(&cpu, "P"), 0x23);
+    assert_eq!(value(&cpu, "SP"), 0xFF);
+    assert_eq!(value(&cpu, "A"), 0x33);
+
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen, STACKS);
 }
 
 #[test]

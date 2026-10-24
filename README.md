@@ -14,6 +14,7 @@ Cycle-driven emulator for several 8-bit computers.
 ## Prerequisites
 
 - **Rust** — stable toolchain with `cargo`, `rustfmt`, and `clippy`; [install](https://rustup.rs/)
+- **Guest assemblers** (optional) — `z80asm` and `cc65` via `make install-tools`
 
 ## Installation
 
@@ -45,6 +46,8 @@ Run the Qt shell with `make run-qt`. Arguments after `--` are program arguments.
 make run-qt -- --help
 ```
 
+Stop the guest program with Ctrl+C (TTY break). Stop the emulator with Ctrl+\ in the headless CLI, or by closing the SDL or Qt window. F12 resets the machine in those windows.
+
 ## Project Layout
 
 ```
@@ -75,6 +78,7 @@ make run-sdl -- --help   # Run the SDL window
 make run-qt -- --help    # Run the Qt shell
 make install             # Copy the release binary to ~/.local/bin
 make install-system      # Copy the release binary to /usr/local/bin
+make install-tools       # Install Z80 and 6502 assemblers from apt
 make uninstall           # Remove the binary from ~/.local/bin
 make uninstall-system    # Remove the binary from /usr/local/bin
 make clean               # Remove target/

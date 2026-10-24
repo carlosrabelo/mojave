@@ -5,6 +5,7 @@
 mod clock;
 mod config;
 mod frame;
+mod host;
 mod load;
 mod presets;
 mod registry;
@@ -13,6 +14,7 @@ mod session;
 pub use clock::{Clock, DEFAULT_FRAME_HZ};
 pub use config::Roms;
 pub use frame::step_for_frame;
+pub use host::{install_host_signals, take_host_break, take_host_quit};
 pub use load::{
     LoadAt, LoadBin, LoadError, apply_load_bins, apply_load_bins_for, apply_load_bins_with,
     parse_load_bin, resolve_load_at,

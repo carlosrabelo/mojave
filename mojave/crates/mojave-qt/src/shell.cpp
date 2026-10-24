@@ -85,6 +85,13 @@ protected:
             event->accept();
             return;
         }
+        if (!event->isAutoRepeat() &&
+            event->key() == Qt::Key_C &&
+            (event->modifiers() & Qt::ControlModifier)) {
+            host->tty_break();
+            event->accept();
+            return;
+        }
         if (!event->isAutoRepeat()) {
             deliver(event->key(), true);
         }
@@ -244,6 +251,9 @@ bool Shell::select_machine(rust::Str id) {
 }
 
 void Shell::tick() {
+    if (inner->host->host_quit()) {
+        inner->window->close();
+    }
     inner->host->frame();
     inner->screen->update();
     inner->app->processEvents();
@@ -253,6 +263,10 @@ void Shell::exec() {
     inner->window->show();
     inner->screen->setFocus(Qt::OtherFocusReason);
     while (inner->window->isVisible()) {
+        if (inner->host->host_quit()) {
+            inner->window->close();
+            break;
+        }
         inner->host->frame();
         inner->screen->update();
         int wait = inner->host->running() ? 0 : 16;
