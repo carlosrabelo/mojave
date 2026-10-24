@@ -22,6 +22,7 @@ mod ffi {
         fn key_down(self: &mut Host, key: u16);
         fn key_up(self: &mut Host, key: u16);
         fn typed_char(self: &mut Host, ch: u32);
+        fn reset(self: &mut Host);
         fn start_machine(self: &mut Host, id: &str) -> bool;
         fn frame(self: &mut Host);
     }
@@ -39,6 +40,8 @@ mod ffi {
         fn widget_pixel(self: &Shell, x: u32) -> u32;
         fn press_key(self: Pin<&mut Shell>, key: u16, text: &str);
         fn release_key(self: Pin<&mut Shell>, key: u16);
+        fn press_f12(self: Pin<&mut Shell>);
+        fn choose_reset(self: Pin<&mut Shell>) -> bool;
         fn select_machine(self: Pin<&mut Shell>, id: &str) -> bool;
         fn tick(self: Pin<&mut Shell>);
         fn exec(self: Pin<&mut Shell>);
@@ -114,6 +117,12 @@ impl Host {
     fn key_up(&mut self, key: u16) {
         if let Some(machine) = &mut self.machine {
             machine.key_up(key);
+        }
+    }
+
+    fn reset(&mut self) {
+        if let Some(machine) = &mut self.machine {
+            machine.reset();
         }
     }
 
@@ -234,7 +243,8 @@ fn parse(args: &[String]) -> Option<Options> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::sync::{Mutex, MutexGuard};
 
     use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
     use mojave_core::{Cpu, Framebuffer, Keyboard, Machine, SharedBus, Video};
@@ -247,6 +257,10 @@ mod tests {
     }
 
     impl Cpu for Idle {
+        fn reset(&mut self) {
+            RESETS.with(|resets| resets.set(resets.get() + 1));
+        }
+
         fn step(&mut self) -> u32 {
             1
         }
@@ -262,6 +276,7 @@ mod tests {
 
     thread_local! {
         static EDGES: RefCell<Vec<Edge>> = const { RefCell::new(Vec::new()) };
+        static RESETS: Cell<u32> = const { Cell::new(0) };
     }
 
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -324,8 +339,14 @@ mod tests {
         assert_eq!(stderr, "unknown machine 'missing'\n");
     }
 
+    fn one_window() -> MutexGuard<'static, ()> {
+        static WINDOW: Mutex<()> = Mutex::new(());
+        WINDOW.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
     #[test]
     fn the_screen_is_visible_with_snow_before_a_machine_starts() {
+        let _window = one_window();
         EDGES.with(|edges| edges.borrow_mut().clear());
         let contract = Contract {
             id: "fixture",
@@ -359,5 +380,32 @@ mod tests {
             edges,
             vec![Edge::Down(0x41), Edge::Char('A'), Edge::Up(0x41)]
         );
+    }
+
+    #[test]
+    fn f12_and_the_machine_menu_reset_without_a_key_edge() {
+        let _window = one_window();
+        EDGES.with(|edges| edges.borrow_mut().clear());
+        RESETS.with(|resets| resets.set(0));
+        let contract = Contract {
+            id: "fixture",
+            guest_cpu_clock_hz: 0,
+            default_load: 0,
+            rom: None,
+            ram: None,
+            factory,
+        };
+        let mut shell = open_offscreen(Registry::new(vec![contract]));
+        assert!(!shell.is_null());
+        shell.pin_mut().present();
+        shell.pin_mut().press_f12();
+        assert!(shell.pin_mut().choose_reset());
+        assert_eq!(RESETS.with(|resets| resets.get()), 0);
+
+        assert!(shell.pin_mut().select_machine("fixture"));
+        shell.pin_mut().press_f12();
+        assert!(shell.pin_mut().choose_reset());
+        assert!(EDGES.with(|edges| edges.borrow().is_empty()));
+        assert_eq!(RESETS.with(|resets| resets.get()), 2);
     }
 }

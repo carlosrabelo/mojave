@@ -8,6 +8,7 @@
 #include <QMainWindow>
 #include <QMdiArea>
 #include <QMdiSubWindow>
+#include <QMenu>
 #include <QMenuBar>
 #include <QPainter>
 #include <QString>
@@ -48,6 +49,12 @@ protected:
     }
 
     void keyPressEvent(QKeyEvent* event) override {
+        if (event->key() == Qt::Key_F12) {
+            if (!event->isAutoRepeat()) {
+                host->reset();
+            }
+            return;
+        }
         host->key_down(key_id(event->key()));
         for (QChar ch : event->text()) {
             host->typed_char(static_cast<std::uint32_t>(ch.unicode()));
@@ -55,6 +62,9 @@ protected:
     }
 
     void keyReleaseEvent(QKeyEvent* event) override {
+        if (event->key() == Qt::Key_F12) {
+            return;
+        }
         host->key_up(key_id(event->key()));
     }
 
@@ -120,6 +130,29 @@ void Shell::release_key(std::uint16_t key) {
     QApplication::sendEvent(inner->screen, &event);
 }
 
+void Shell::press_f12() {
+    QKeyEvent down(QEvent::KeyPress, Qt::Key_F12, Qt::NoModifier);
+    QApplication::sendEvent(inner->screen, &down);
+    QKeyEvent up(QEvent::KeyRelease, Qt::Key_F12, Qt::NoModifier);
+    QApplication::sendEvent(inner->screen, &up);
+}
+
+bool Shell::choose_reset() {
+    for (QAction* top : inner->window->menuBar()->actions()) {
+        QMenu* menu = top->menu();
+        if (top->text() != QStringLiteral("Machine") || menu == nullptr) {
+            continue;
+        }
+        for (QAction* action : menu->actions()) {
+            if (action->text() == QStringLiteral("Reset")) {
+                action->trigger();
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool Shell::select_machine(rust::Str id) {
     bool started = inner->host->start_machine(id);
     if (started) {
@@ -176,6 +209,11 @@ std::unique_ptr<Shell> open_shell(rust::Box<mojave_qt::Host> host, bool offscree
             owned->select_machine(rust::Str(bytes.constData(), bytes.size()));
         });
     }
+    menu->addSeparator();
+    QAction* reset = menu->addAction(QStringLiteral("Reset"));
+    QObject::connect(reset, &QAction::triggered, window, [owned] {
+        owned->inner->host->reset();
+    });
 
     owned->inner->window = window;
     owned->inner->screen = screen;

@@ -13,6 +13,24 @@ pub(crate) fn take_event<C: Cpu>(machine: Option<&mut Machine<C>>, event: &Event
             ..
         } => true,
         Event::KeyDown {
+            scancode: Some(Scancode::F12),
+            repeat: false,
+            ..
+        } => {
+            if let Some(machine) = machine {
+                machine.reset();
+            }
+            false
+        }
+        Event::KeyDown {
+            scancode: Some(Scancode::F12),
+            ..
+        }
+        | Event::KeyUp {
+            scancode: Some(Scancode::F12),
+            ..
+        } => false,
+        Event::KeyDown {
             scancode: Some(code),
             ..
         } => {
@@ -48,10 +66,11 @@ pub(crate) fn scancode_id(code: Scancode) -> u16 {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     use mojave_core::{Cpu, Keyboard, Machine, SharedBus};
+    use mojave_session::Registry;
     use sdl2::event::{Event, WindowEvent};
     use sdl2::keyboard::{Keycode, Mod, Scancode};
 
@@ -59,9 +78,14 @@ mod tests {
 
     struct Idle {
         bus: Option<SharedBus>,
+        resets: Rc<Cell<u32>>,
     }
 
     impl Cpu for Idle {
+        fn reset(&mut self) {
+            self.resets.set(self.resets.get() + 1);
+        }
+
         fn step(&mut self) -> u32 {
             1
         }
@@ -96,16 +120,27 @@ mod tests {
         }
     }
 
-    fn machine(edges: Rc<RefCell<Vec<Edge>>>) -> Machine<Idle> {
-        let mut machine = Machine::new(Idle { bus: None });
+    fn machine(edges: Rc<RefCell<Vec<Edge>>>, resets: Rc<Cell<u32>>) -> Machine<Idle> {
+        let mut machine = Machine::new(Idle { bus: None, resets });
         machine.set_keyboard(Log { edges });
         machine
+    }
+
+    fn key(code: Scancode, repeat: bool) -> Event {
+        Event::KeyDown {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Some(Keycode::F12),
+            scancode: Some(code),
+            keymod: Mod::empty(),
+            repeat,
+        }
     }
 
     #[test]
     fn a_key_down_reaches_the_keyboard_and_closing_ends_the_frame() {
         let edges = Rc::new(RefCell::new(Vec::new()));
-        let mut machine = machine(Rc::clone(&edges));
+        let mut machine = machine(Rc::clone(&edges), Rc::new(Cell::new(0)));
         let down = Event::KeyDown {
             timestamp: 0,
             window_id: 0,
@@ -148,5 +183,38 @@ mod tests {
         };
         assert!(take_event::<Idle>(None, &close));
         assert_eq!(edges.borrow().len(), 3);
+    }
+
+    #[test]
+    fn f12_resets_the_machine_and_does_not_reach_the_keyboard() {
+        let edges = Rc::new(RefCell::new(Vec::new()));
+        let resets = Rc::new(Cell::new(0));
+        let mut machine = machine(Rc::clone(&edges), Rc::clone(&resets));
+        assert!(!take_event(Some(&mut machine), &key(Scancode::F12, false)));
+        let up = Event::KeyUp {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Some(Keycode::F12),
+            scancode: Some(Scancode::F12),
+            keymod: Mod::empty(),
+            repeat: false,
+        };
+        assert!(!take_event(Some(&mut machine), &up));
+        assert!(!take_event(Some(&mut machine), &key(Scancode::F12, true)));
+        assert!(edges.borrow().is_empty());
+        assert_eq!(resets.get(), 1);
+
+        let mut model_i = Registry::builtin()
+            .lookup("trs80m1l1")
+            .expect("preset")
+            .machine();
+        model_i.bus().borrow_mut().write_port(0x00FF, 0x08);
+        assert!(!take_event(Some(&mut model_i), &key(Scancode::F12, false)));
+        assert_eq!(model_i.bus().borrow_mut().read_port(0x00FF), 0xC0);
+        for address in [
+            0x3801, 0x3802, 0x3804, 0x3808, 0x3810, 0x3820, 0x3840, 0x3880,
+        ] {
+            assert_eq!(model_i.bus().borrow_mut().read(address), 0);
+        }
     }
 }

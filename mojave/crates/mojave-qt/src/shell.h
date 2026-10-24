@@ -18,6 +18,8 @@ public:
     std::uint32_t widget_pixel(std::uint32_t x) const;
     void press_key(std::uint16_t key, rust::Str text);
     void release_key(std::uint16_t key);
+    void press_f12();
+    bool choose_reset();
     bool select_machine(rust::Str id);
     void tick();
     void exec();
