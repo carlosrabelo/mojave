@@ -1,0 +1,43 @@
+//! TRS-80 Model I Level II. 12 KiB of ROM and 16 KiB of RAM.
+
+use crate::{Cpu, Machine, Memory, Z80};
+
+/// Level II machine. ROM ignores guest writes. RAM covers `0x4000`–`0x8000`.
+pub fn machine() -> Machine<Box<dyn Cpu>> {
+    let mut machine = Machine::new(Box::new(Z80::new()) as Box<dyn Cpu>);
+    machine.set_guest_cpu_clock_hz(1_774_080);
+    machine
+        .attach_device(0x0000, 0x3000, Memory::new(0x3000, true))
+        .expect("rom");
+    machine
+        .attach_device(0x4000, 0x8000, Memory::new(0x4000, false))
+        .expect("ram");
+    machine
+}
+
+#[cfg(test)]
+mod tests {
+    use super::machine;
+
+    #[test]
+    fn rom_keeps_a_loaded_byte_and_base_ram_holds_sixteen_kib() {
+        let built = machine();
+        assert!(built.screen().is_none());
+        let bus = built.bus();
+        bus.borrow_mut().load(0x0000, &[0xC3]);
+        bus.borrow_mut().write(0x0000, 0x00);
+        assert_eq!(bus.borrow_mut().read(0x0000), 0xC3);
+        bus.borrow_mut().write(0x2FFF, 0x55);
+        assert_eq!(bus.borrow_mut().read(0x2FFF), 0);
+        bus.borrow_mut().load(0x2FFF, &[0xAA]);
+        assert_eq!(bus.borrow_mut().read(0x2FFF), 0xAA);
+        bus.borrow_mut().write(0x4000, 0x41);
+        assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
+        bus.borrow_mut().write(0x7FFF, 0x42);
+        assert_eq!(bus.borrow_mut().read(0x7FFF), 0x42);
+        assert_eq!(bus.borrow_mut().read(0x3000), 0xFF);
+        assert_eq!(bus.borrow_mut().read(0x37E8), 0xFF);
+        bus.borrow_mut().write(0x8000, 0x99);
+        assert_eq!(bus.borrow_mut().read(0x8000), 0xFF);
+    }
+}
