@@ -1,4 +1,4 @@
-//! Ports `0xE0`–`0xEF`. Interrupt mask, NMI enables, and hardware control.
+//! Ports `0xE0`–`0xEF`. Interrupt mask, NMI enables, hardware control, and the RS-232 stub.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,6 +16,37 @@ struct Latch {
     control: u8,
     rtc_cycles: u64,
     index: bool,
+    modem_status: u8,
+    baud: u8,
+    uart_control: u8,
+    tx: u8,
+    rx: u8,
+}
+
+impl Latch {
+    fn idle() -> Self {
+        Self {
+            irq_mask: 0,
+            irq_status: 0,
+            nmi_enable: 0,
+            control: 0,
+            rtc_cycles: 0,
+            index: false,
+            modem_status: 0xFF,
+            baud: 0,
+            uart_control: 0,
+            tx: 0,
+            rx: 0,
+        }
+    }
+
+    fn serial_idle(&mut self) {
+        self.modem_status = 0xFF;
+        self.baud = 0;
+        self.uart_control = 0;
+        self.tx = 0;
+        self.rx = 0;
+    }
 }
 
 /// Low-byte decode of `0xE0`–`0xEF`. Mask bit 2 enables the 30 Hz RTC.
@@ -25,17 +56,10 @@ pub struct Ports {
 }
 
 impl Ports {
-    /// Mask and control clear. NMI status bits read as 1.
+    /// Mask and control clear. NMI status bits read as 1. RS-232 modem status is `0xFF`.
     pub fn new() -> Self {
         Self {
-            latch: Rc::new(RefCell::new(Latch {
-                irq_mask: 0,
-                irq_status: 0,
-                nmi_enable: 0,
-                control: 0,
-                rtc_cycles: 0,
-                index: false,
-            })),
+            latch: Rc::new(RefCell::new(Latch::idle())),
         }
     }
 
@@ -52,6 +76,26 @@ impl Ports {
     /// Last hardware-control write to port `0xEC`.
     pub fn control(&self) -> u8 {
         self.latch.borrow().control
+    }
+
+    /// Last baud-rate write to port `0xE9`.
+    pub fn baud(&self) -> u8 {
+        self.latch.borrow().baud
+    }
+
+    /// Last UART-control write to port `0xEA`.
+    pub fn uart_control(&self) -> u8 {
+        self.latch.borrow().uart_control
+    }
+
+    /// Last TX write to port `0xEB`. It does not become RX.
+    pub fn tx(&self) -> u8 {
+        self.latch.borrow().tx
+    }
+
+    /// Last RX byte. Zero after reset and after a master-reset write to `0xE8`.
+    pub fn rx(&self) -> u8 {
+        self.latch.borrow().rx
     }
 
     /// True when mask bit 2 is set.
@@ -83,6 +127,9 @@ impl PortDevice for Ports {
                     0xFF
                 }
             }
+            0x08 => latch.modem_status,
+            0x0A => latch.uart_control,
+            0x0B => latch.rx,
             0x0C => {
                 latch.irq_status &= !RTC_MASK;
                 0xFF
@@ -101,6 +148,10 @@ impl PortDevice for Ports {
                 }
             }
             0x04..=0x07 => latch.nmi_enable = value,
+            0x08 => latch.serial_idle(),
+            0x09 => latch.baud = value,
+            0x0A => latch.uart_control = value,
+            0x0B => latch.tx = value,
             0x0C => latch.control = value,
             _ => {}
         }
@@ -115,14 +166,7 @@ impl Device for Ports {
     fn write(&mut self, _address: u16, _value: u8) {}
 
     fn reset(&mut self) {
-        *self.latch.borrow_mut() = Latch {
-            irq_mask: 0,
-            irq_status: 0,
-            nmi_enable: 0,
-            control: 0,
-            rtc_cycles: 0,
-            index: false,
-        };
+        *self.latch.borrow_mut() = Latch::idle();
     }
 
     fn tick(&mut self, cycles: u32) {
@@ -210,5 +254,42 @@ mod tests {
         assert!(ports.irq());
         ports.write_port(0, 0);
         assert!(!ports.irq());
+    }
+
+    #[test]
+    fn rs232_stores_and_master_reset_restores_idle() {
+        let mut ports = Ports::new();
+        assert_eq!(ports.read_port(0x08), 0xFF);
+        assert_eq!(ports.read_port(0x09), 0xFF);
+        assert_eq!(ports.read_port(0x0A), 0);
+        assert_eq!(ports.read_port(0x0B), 0);
+        ports.write_port(0x09, 0x55);
+        assert_eq!(ports.baud(), 0x55);
+        assert_eq!(ports.read_port(0x09), 0xFF);
+        ports.write_port(0x0A, 0x2A);
+        assert_eq!(ports.uart_control(), 0x2A);
+        assert_eq!(ports.read_port(0x0A), 0x2A);
+        ports.write_port(0x0B, 0x41);
+        assert_eq!(ports.tx(), 0x41);
+        assert_eq!(ports.rx(), 0);
+        assert_eq!(ports.read_port(0x0B), 0);
+        ports.write_port(0, 0x04);
+        ports.write_port(4, 0x80);
+        ports.write_port(0x0C, 0x0C);
+        ports.write_port(0x08, 0x01);
+        assert_eq!(ports.read_port(0x08), 0xFF);
+        assert_eq!(ports.baud(), 0);
+        assert_eq!(ports.uart_control(), 0);
+        assert_eq!(ports.tx(), 0);
+        assert_eq!(ports.rx(), 0);
+        assert_eq!(ports.read_port(0x0A), 0);
+        assert_eq!(ports.read_port(0x0B), 0);
+        assert_eq!(ports.irq_mask(), 0x04);
+        assert_eq!(ports.nmi_enable(), 0x80);
+        assert_eq!(ports.control(), 0x0C);
+        Device::reset(&mut ports);
+        assert_eq!(ports.read_port(0x08), 0xFF);
+        assert_eq!(ports.read_port(0x0B), 0);
+        assert_eq!(ports.irq_mask(), 0);
     }
 }

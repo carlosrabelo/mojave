@@ -181,4 +181,25 @@ mod tests {
         assert_eq!(bus.borrow_mut().read_port(0x00F5), 0xFF);
         assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
     }
+
+    #[test]
+    fn rs232_ports_are_idle_and_do_not_move_bits_on_the_wire() {
+        let mut built = machine();
+        let bus = built.bus();
+        bus.borrow_mut().write(0x4000, 0x41);
+        assert_eq!(bus.borrow_mut().read_port(0x00E8), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x00EB), 0);
+        bus.borrow_mut().write_port(0x00E9, 0x55);
+        bus.borrow_mut().write_port(0x00EA, 0x2A);
+        assert_eq!(bus.borrow_mut().read_port(0x00EA), 0x2A);
+        assert_eq!(bus.borrow_mut().read_port(0x01EA), 0x2A);
+        bus.borrow_mut().write_port(0x00EB, 0x41);
+        assert_eq!(bus.borrow_mut().read_port(0x00EB), 0);
+        bus.borrow_mut().write_port(0x00E8, 0x01);
+        assert_eq!(bus.borrow_mut().read_port(0x00E8), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x00EA), 0);
+        assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
+        built.reset();
+        assert_eq!(bus.borrow_mut().read_port(0x00EB), 0);
+    }
 }
