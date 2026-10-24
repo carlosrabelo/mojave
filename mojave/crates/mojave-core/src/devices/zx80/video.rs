@@ -6,11 +6,14 @@ use crate::{SharedBus, Video as VideoDraw};
 use super::display::{Item, walk};
 use super::glyph::bitmap;
 
+/// Guest CPU clock.
+pub const CLOCK_HZ: u32 = 3_250_000;
+
 /// Frames per second.
 pub const FRAME_HZ: u32 = 50;
 
-/// Guest cycles in one frame: `3_250_000 / 50`.
-pub const CYCLES_PER_FRAME: u32 = 65_000;
+/// Guest cycles in one frame: `CLOCK_HZ / FRAME_HZ`.
+pub const CYCLES_PER_FRAME: u32 = CLOCK_HZ / FRAME_HZ;
 
 const I: u8 = 0x0E;
 const COLUMNS: u16 = 32;
@@ -74,7 +77,7 @@ mod tests {
     use crate::machines::zx80::machine;
     use crate::{Cpu, Machine, ScreenRegistry};
 
-    use super::{BLACK, CYCLES_PER_FRAME, FRAME_HZ, Video, WHITE};
+    use super::{BLACK, CLOCK_HZ, CYCLES_PER_FRAME, FRAME_HZ, Video, WHITE};
     use crate::devices::zx80::{D_FILE, HALT};
 
     const GLYPH_29: [u8; 8] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80];
@@ -103,7 +106,8 @@ mod tests {
 
     #[test]
     fn fifty_hz_is_65000_cycles_and_main_is_256_by_192() {
-        assert_eq!(3_250_000 / FRAME_HZ, CYCLES_PER_FRAME);
+        assert_eq!(CLOCK_HZ / FRAME_HZ, CYCLES_PER_FRAME);
+        assert_eq!(CLOCK_HZ, 3_250_000);
         let built = shown(&[HALT, HALT]);
         let screen = built.screen().unwrap();
         let screen = screen.borrow();
