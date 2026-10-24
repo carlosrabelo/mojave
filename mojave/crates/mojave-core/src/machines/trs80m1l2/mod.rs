@@ -1,6 +1,6 @@
 //! TRS-80 Model I Level II. 12 KiB of ROM, video RAM, and 16 KiB of RAM.
 
-use crate::devices::trs80m1::{Printer, Video};
+use crate::devices::trs80m1::{PortFf, Printer, Video};
 use crate::{Cpu, Machine, Memory, Z80};
 
 /// Level II machine. ROM ignores guest writes. RAM covers `0x4000`–`0x8000`.
@@ -21,6 +21,13 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x4000, 0x8000, Memory::new(0x4000, false))
         .expect("ram");
+    let port = PortFf::new();
+    machine
+        .bus()
+        .borrow_mut()
+        .attach_port(0x00FF, 0x0100, false, port.clone())
+        .expect("port");
+    machine.add_owned_device(port);
     machine
 }
 
@@ -68,5 +75,16 @@ mod tests {
         let screen = screen.borrow();
         assert_eq!(screen.get_pixel(3, 1), 0xFFFF_FFFF);
         assert_eq!(screen.get_pixel(0, 1), 0xFF00_0000);
+    }
+
+    #[test]
+    fn port_ff_idle_is_c0_and_bit_3_clears_bit_6() {
+        let built = machine();
+        let bus = built.bus();
+        assert_eq!(bus.borrow_mut().read_port(0x00FF), 0xC0);
+        bus.borrow_mut().write_port(0x00FF, 0x08);
+        assert_eq!(bus.borrow_mut().read_port(0x00FF), 0x80);
+        bus.borrow_mut().write_port(0x01FF, 0x00);
+        assert_eq!(bus.borrow_mut().read_port(0x00FF), 0x80);
     }
 }
