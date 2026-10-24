@@ -1,5 +1,6 @@
-//! TRS-80 Model I Level I. 4 KiB of ROM and 4 KiB of RAM.
+//! TRS-80 Model I Level I. 4 KiB of ROM, video RAM, and 4 KiB of RAM.
 
+use crate::devices::trs80m1::Video;
 use crate::{Cpu, Machine, Memory, Z80};
 
 /// Level I machine. ROM ignores guest writes. RAM covers `0x4000`–`0x5000`.
@@ -9,6 +10,10 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x0000, 0x1000, Memory::new(0x1000, true))
         .expect("rom");
+    machine
+        .attach_device(0x3C00, 0x4000, Memory::new(0x400, false))
+        .expect("vram");
+    machine.set_video(Video);
     machine
         .attach_device(0x4000, 0x5000, Memory::new(0x1000, false))
         .expect("ram");

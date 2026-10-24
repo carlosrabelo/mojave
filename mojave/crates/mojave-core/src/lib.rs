@@ -5,6 +5,7 @@
 pub mod bus;
 pub mod cpu;
 pub mod device;
+pub mod devices;
 pub mod framebuffer;
 pub mod keyboard;
 pub mod m6502;
