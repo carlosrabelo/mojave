@@ -1,6 +1,6 @@
 //! TRS-80 Model III. 14 KiB of ROM with a latch window, video RAM, and 48 KiB of RAM.
 
-use crate::devices::trs80m3::{Ports, Rom, Video};
+use crate::devices::trs80m3::{KeyMatrix, Ports, Rom, Video};
 use crate::{Cpu, Machine, Memory, Z80};
 
 /// Model III machine. ROM ignores guest writes. RAM covers `0x4000` through the end.
@@ -14,6 +14,11 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x0000, 0x3800, Rom::new())
         .expect("rom");
+    let keys = KeyMatrix::new();
+    machine
+        .attach_device(0x3800, 0x3C00, keys.clone())
+        .expect("keyboard");
+    machine.set_keyboard(keys);
     machine
         .attach_device(0x3C00, 0x4000, Memory::new(0x400, false))
         .expect("vram");
@@ -73,7 +78,9 @@ mod tests {
         assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
         bus.borrow_mut().write(0xFFFF, 0x42);
         assert_eq!(bus.borrow_mut().read(0xFFFF), 0x42);
-        assert_eq!(bus.borrow_mut().read(0x3800), 0xFF);
+        assert_eq!(bus.borrow_mut().read(0x3800), 0);
+        bus.borrow_mut().write(0x3801, 0xFF);
+        assert_eq!(bus.borrow_mut().read(0x3801), 0);
         assert_eq!(bus.borrow_mut().read(0x3C00), 0);
         bus.borrow_mut().write(0x3C00, 0x41);
         assert_eq!(bus.borrow_mut().read(0x3C00), 0x41);
@@ -113,5 +120,21 @@ mod tests {
         assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
         built.reset();
         assert_eq!(bus.borrow_mut().read_port(0x00E0), 0);
+    }
+
+    #[test]
+    fn a_host_a_sets_bit_1_at_3801() {
+        use crate::HostKey;
+
+        let mut built = machine();
+        built.key_down(HostKey::A.id());
+        assert_eq!(built.bus().borrow_mut().read(0x3801), 0x02);
+        built.key_up(HostKey::A.id());
+        assert_eq!(built.bus().borrow_mut().read(0x3801), 0);
+        built.key_down(HostKey::Control.id());
+        built.key_down(HostKey::CapsLock.id());
+        assert_eq!(built.bus().borrow_mut().read(0x3880), 0x0C);
+        built.key_up(HostKey::CapsLock.id());
+        assert_eq!(built.bus().borrow_mut().read(0x3880), 0x04);
     }
 }

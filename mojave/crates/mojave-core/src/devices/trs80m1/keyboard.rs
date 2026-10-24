@@ -78,7 +78,9 @@ impl KeyMatrix {
             return;
         }
         rows.host_down[id] = true;
-        let (row, bit) = place(key);
+        let Some((row, bit)) = place(key) else {
+            return;
+        };
         let index = usize::from(row);
         let mask = LIVE[index] & (1 << bit);
         rows.held[index] |= mask;
@@ -96,7 +98,9 @@ impl KeyMatrix {
             return;
         }
         rows.host_down[id] = false;
-        let (row, bit) = place(key);
+        let Some((row, bit)) = place(key) else {
+            return;
+        };
         let index = usize::from(row);
         let mask = LIVE[index] & (1 << bit);
         rows.held[index] &= !mask;
@@ -106,8 +110,8 @@ impl KeyMatrix {
     }
 }
 
-fn place(key: HostKey) -> (u8, u8) {
-    match key {
+fn place(key: HostKey) -> Option<(u8, u8)> {
+    Some(match key {
         HostKey::At => (0, 0),
         HostKey::A => (0, 1),
         HostKey::B => (0, 2),
@@ -159,8 +163,11 @@ fn place(key: HostKey) -> (u8, u8) {
         HostKey::Left | HostKey::Backspace => (6, 5),
         HostKey::Right => (6, 6),
         HostKey::Space => (6, 7),
-        HostKey::Shift => (7, 0),
-    }
+        HostKey::Shift | HostKey::RightShift => (7, 0),
+        HostKey::Control | HostKey::CapsLock | HostKey::F1 | HostKey::F2 | HostKey::F3 => {
+            return None;
+        }
+    })
 }
 
 impl Keyboard for KeyMatrix {
@@ -189,7 +196,7 @@ impl Keyboard for KeyMatrix {
 /// Model I legend. `@` is the `@` key. `"` is SHIFT and `2`. A lowercase letter leaves SHIFT up.
 fn chord(ch: char) -> Option<Chord> {
     let (key, shift) = legend(ch)?;
-    let (row, bit) = place(key);
+    let (row, bit) = place(key)?;
     let mut rows = [0u8; 8];
     rows[usize::from(row)] |= 1u8 << bit;
     if shift {
@@ -423,6 +430,9 @@ mod tests {
         assert_eq!(bus.read(0x3840), 0);
         keys.key_down(0xFFFF);
         assert_eq!(bus.read(0x3801), 0);
+        keys.key_down(HostKey::Control.id());
+        keys.key_down(HostKey::CapsLock.id());
+        assert_eq!(bus.read(0x3880), 0);
     }
 
     #[test]
