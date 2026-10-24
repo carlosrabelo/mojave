@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::devices::sinclair::{Cassette, KeyMatrix};
-use crate::devices::zx80::{CLOCK_HZ, PortFe, Video};
+use crate::devices::zx80::{CLOCK_HZ, FRAME_HZ, PortFe, Video};
 use crate::{Cpu, Device, Machine, Memory, Z80};
 
 /// Shared 1 KiB so the `0xC000` mirror writes the same cells as `0x4000`.
@@ -39,6 +39,7 @@ impl Device for Ram {
 pub fn machine() -> Machine<Box<dyn Cpu>> {
     let mut machine = Machine::new(Box::new(Z80::new()) as Box<dyn Cpu>);
     machine.set_guest_cpu_clock_hz(CLOCK_HZ);
+    machine.set_frame_hz(FRAME_HZ);
     machine.set_screen_size(256, 192);
     machine
         .attach_device(0x0000, 0x1000, Memory::new(0x1000, true))
@@ -71,6 +72,7 @@ mod tests {
         assert!(built.tty().is_none());
         assert_eq!(built.screen_size(), Some((256, 192)));
         assert_eq!(built.guest_cpu_clock_hz(), 3_250_000);
+        assert_eq!(built.frame_hz(), 50);
         let bus = built.bus();
         bus.borrow_mut().load(0x0000, &[0xC3]);
         bus.borrow_mut().write(0x0000, 0x00);

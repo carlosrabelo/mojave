@@ -17,6 +17,7 @@ pub struct Machine<C: Cpu> {
     bus: SharedBus,
     devices: Vec<Rc<RefCell<dyn Device>>>,
     guest_cpu_clock_hz: u32,
+    frame_hz: u32,
     screen_size: Option<(u16, u16)>,
     screen: Option<SharedFramebuffer>,
     video: Option<Rc<RefCell<dyn Video>>>,
@@ -59,6 +60,7 @@ impl<C: Cpu> Machine<C> {
             bus,
             devices: Vec::new(),
             guest_cpu_clock_hz: 0,
+            frame_hz: 0,
             screen_size: None,
             screen: None,
             video: None,
@@ -199,6 +201,16 @@ impl<C: Cpu> Machine<C> {
     /// Store the guest clock. This spec does not sleep.
     pub fn set_guest_cpu_clock_hz(&mut self, hz: u32) {
         self.guest_cpu_clock_hz = hz;
+    }
+
+    /// Frames per second this preset wants. `0` leaves the frontend default.
+    pub fn frame_hz(&self) -> u32 {
+        self.frame_hz
+    }
+
+    /// Store the display frame rate. `0` leaves the frontend default.
+    pub fn set_frame_hz(&mut self, hz: u32) {
+        self.frame_hz = hz;
     }
 
     /// Map `device`, append it to the tick list, and own it.
@@ -361,6 +373,7 @@ mod tests {
             &bus
         ));
         assert_eq!(machine.guest_cpu_clock_hz(), 0);
+        assert_eq!(machine.frame_hz(), 0);
         machine.set_guest_cpu_clock_hz(4_000_000);
         assert_eq!(machine.step(), 4);
         assert_eq!(machine.guest_cpu_clock_hz(), 4_000_000);

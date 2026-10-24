@@ -94,7 +94,11 @@ pub(crate) fn show(
             if poll_events(Some(&mut *guest), &mut pump, &mut pulse_break) {
                 return shown.ok_or_else(|| "window closed before a frame".to_string());
             }
-            let budget = clock.cycles_per_frame(DEFAULT_FRAME_HZ);
+            let frame_hz = match guest.frame_hz() {
+                0 => DEFAULT_FRAME_HZ,
+                hz => hz,
+            };
+            let budget = clock.cycles_per_frame(frame_hz);
             let mut spent = 0;
             let mut until_poll = 0u32;
             while spent < budget {
