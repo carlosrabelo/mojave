@@ -190,10 +190,11 @@ fn qt_host_key(code: u32) -> Option<HostKey> {
         0x2E => HostKey::Period,
         0x2F => HostKey::Slash,
         0x20 => HostKey::Space,
-        0x0100_0000 => HostKey::Escape,
+        0x60 => HostKey::At,
+        0x0100_0000 | 0x0100_0008 => HostKey::Escape,
         0x0100_0003 => HostKey::Backspace,
         0x0100_0004 | 0x0100_0005 => HostKey::Enter,
-        0x0100_000B => HostKey::Clear,
+        0x0100_0007 | 0x0100_000B | 0x0100_0010 => HostKey::Clear,
         0x0100_0012 => HostKey::Left,
         0x0100_0013 => HostKey::Up,
         0x0100_0014 => HostKey::Right,
@@ -416,7 +417,6 @@ mod tests {
             edges,
             vec![
                 Edge::Down(mojave_core::HostKey::A.id()),
-                Edge::Char('A'),
                 Edge::Up(mojave_core::HostKey::A.id())
             ]
         );

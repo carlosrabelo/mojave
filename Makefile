@@ -7,7 +7,7 @@ MAKEFLAGS += --no-print-directory
 ifneq ($(filter run run-qt run-sdl,$(firstword $(MAKECMDGOALS))),)
   RUN_ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
   ifneq ($(RUN_ARGS),)
-    $(eval $(RUN_ARGS):;@:)
+    $(foreach goal,$(sort $(RUN_ARGS)),$(eval $(goal):;@:))
   endif
 endif
 

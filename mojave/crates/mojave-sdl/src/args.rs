@@ -4,17 +4,18 @@ use std::io::Write;
 
 use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
 use mojave_core::{Cpu, Machine, ScreenRegistry};
-use mojave_session::Registry;
+use mojave_session::{Registry, Roms, apply_load_bins_for};
 
 use crate::present::{Limit, Shown, show};
 
 const USAGE: &str = "\
-Usage: mojave-sdl [--vsd] [--scale N] [--machine ID] [--help]
+Usage: mojave-sdl [--vsd] [--scale N] [--machine ID] [--load-bin PATH[@ADDR]] [--help]
 
---vsd           Draw snow on screen main. Does not build a machine.
---scale N       Integer window scale. Default 2. Below 1 is an error.
---machine ID    Preset id. Requests screen main and runs frames.
---help          Print this usage and exit.
+--vsd                  Draw snow on screen main. Does not build a machine.
+--scale N              Integer window scale. Default 2. Below 1 is an error.
+--machine ID           Preset id. Requests screen main and runs frames.
+--load-bin PATH[@ADDR] Load a file at a hex address. Repeatable.
+--help                 Print this usage and exit.
 ";
 
 const DEFAULT_SCALE: u32 = 2;
@@ -23,6 +24,7 @@ struct Options {
     vsd: bool,
     scale: u32,
     machine: Option<String>,
+    loads: Vec<String>,
 }
 
 pub fn run(
@@ -77,6 +79,19 @@ pub(crate) fn run_session(
     };
     let mut machine = contract.machine();
     machine.set_guest_cpu_clock_hz(contract.guest_cpu_clock_hz);
+    let specs: Vec<&str> = options.loads.iter().map(String::as_str).collect();
+    let roms = match Roms::from_process() {
+        Ok(roms) => roms,
+        Err(err) => {
+            let _ = writeln!(stderr, "{err}");
+            return (1, None);
+        }
+    };
+    if let Err(err) = apply_load_bins_for(&mut machine.bus().borrow_mut(), &specs, &roms, &contract)
+    {
+        let _ = writeln!(stderr, "{err}");
+        return (1, None);
+    }
     let mut screens = ScreenRegistry::new();
     let (width, height) = machine
         .screen_size()
@@ -124,27 +139,31 @@ fn parse(args: &[String]) -> Option<Options> {
     let mut vsd = false;
     let mut scale = None;
     let mut machine = None;
+    let mut loads = Vec::new();
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
         index += 1;
         match arg {
-            "--vsd" => vsd = true,
+            "--vsd" => {
+                vsd = true;
+                continue;
+            }
             "--scale" => {
                 let parsed = parse_scale(args.get(index)?)?;
                 scale = Some(parsed);
             }
             "--machine" => machine = Some(args.get(index)?.clone()),
+            "--load-bin" => loads.push(args.get(index)?.clone()),
             _ => return None,
         }
-        if arg != "--vsd" {
-            index += 1;
-        }
+        index += 1;
     }
     Some(Options {
         vsd,
         scale: scale.unwrap_or(DEFAULT_SCALE),
         machine,
+        loads,
     })
 }
 
@@ -198,5 +217,9 @@ mod tests {
         let (status, _, stderr) = invoke(&["--machine", "missing"]);
         assert_eq!(status, 1);
         assert_eq!(stderr, "unknown machine 'missing'\n");
+        let (status, _, stderr) =
+            invoke(&["--machine", "trs80m1l1", "--load-bin", "/no/such/file"]);
+        assert_eq!(status, 1);
+        assert!(stderr.contains("failed to read /no/such/file"));
     }
 }

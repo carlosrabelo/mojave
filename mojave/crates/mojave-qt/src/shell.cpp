@@ -50,9 +50,6 @@ protected:
         }
         if (!event->isAutoRepeat()) {
             deliver(event->key(), true);
-            for (QChar ch : event->text()) {
-                host->typed_char(static_cast<std::uint32_t>(ch.unicode()));
-            }
         }
     }
 

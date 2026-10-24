@@ -52,14 +52,6 @@ pub(crate) fn take_event<C: Cpu>(machine: Option<&mut Machine<C>>, event: &Event
             }
             false
         }
-        Event::TextInput { text, .. } => {
-            if let Some(machine) = machine {
-                for ch in text.chars() {
-                    machine.typed_char(ch);
-                }
-            }
-            false
-        }
         _ => false,
     }
 }
@@ -107,6 +99,7 @@ fn host_key(code: Scancode) -> Option<HostKey> {
         Scancode::Minus => HostKey::Minus,
         Scancode::Period => HostKey::Period,
         Scancode::Slash => HostKey::Slash,
+        Scancode::Grave => HostKey::At,
         Scancode::Return | Scancode::KpEnter => HostKey::Enter,
         Scancode::LShift | Scancode::RShift => HostKey::Shift,
         Scancode::Up => HostKey::Up,
@@ -114,8 +107,9 @@ fn host_key(code: Scancode) -> Option<HostKey> {
         Scancode::Left => HostKey::Left,
         Scancode::Right => HostKey::Right,
         Scancode::Space => HostKey::Space,
-        Scancode::Escape => HostKey::Escape,
+        Scancode::Escape | Scancode::Pause => HostKey::Escape,
         Scancode::Backspace => HostKey::Backspace,
+        Scancode::Delete | Scancode::Home => HostKey::Clear,
         _ => return None,
     })
 }
@@ -223,11 +217,7 @@ mod tests {
         assert!(!take_event(Some(&mut machine), &text));
         assert_eq!(
             edges.borrow().as_slice(),
-            &[
-                Edge::Down(HostKey::A.id()),
-                Edge::Up(HostKey::A.id()),
-                Edge::Char('A'),
-            ]
+            &[Edge::Down(HostKey::A.id()), Edge::Up(HostKey::A.id()),]
         );
 
         let quit = Event::Quit { timestamp: 0 };
@@ -238,7 +228,7 @@ mod tests {
             win_event: WindowEvent::Close,
         };
         assert!(take_event::<Idle>(None, &close));
-        assert_eq!(edges.borrow().len(), 3);
+        assert_eq!(edges.borrow().len(), 2);
     }
 
     #[test]
@@ -291,8 +281,23 @@ mod tests {
         assert_eq!(model_i.bus().borrow_mut().read(0x3840), 0x04);
         assert!(!take_event(
             Some(&mut model_i),
+            &key(Scancode::Backspace, false)
+        ));
+        assert_eq!(model_i.bus().borrow_mut().read(0x3840), 0x24);
+        assert!(!take_event(
+            Some(&mut model_i),
+            &key(Scancode::Delete, false)
+        ));
+        assert_eq!(model_i.bus().borrow_mut().read(0x3840), 0x26);
+        assert!(!take_event(
+            Some(&mut model_i),
+            &key(Scancode::Return, false)
+        ));
+        assert_eq!(model_i.bus().borrow_mut().read(0x3840), 0x27);
+        assert!(!take_event(
+            Some(&mut model_i),
             &key(Scancode::LCtrl, false)
         ));
-        assert_eq!(model_i.bus().borrow_mut().read(0x3840), 0x04);
+        assert_eq!(model_i.bus().borrow_mut().read(0x3840), 0x27);
     }
 }

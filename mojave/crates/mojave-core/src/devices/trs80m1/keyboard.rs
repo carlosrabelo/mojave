@@ -15,7 +15,16 @@ struct Chord {
 }
 
 struct Rows {
-    bits: [u8; 8],
+    /// Keys the host is holding.
+    held: [u8; 8],
+    /// A tap the guest has not scanned on its own row yet.
+    pending: [u8; 8],
+    /// Bits a single-row read has already shown.
+    seen: [u8; 8],
+    /// Host keys that are down. A repeat does not start a new press.
+    host_down: [bool; 64],
+    /// The guest saw a key and is waiting for the matrix to read clear.
+    awaiting_release: bool,
     typed: VecDeque<Chord>,
 }
 
@@ -30,7 +39,11 @@ impl KeyMatrix {
     pub fn new() -> Self {
         Self {
             rows: Rc::new(RefCell::new(Rows {
-                bits: [0; 8],
+                held: [0; 8],
+                pending: [0; 8],
+                seen: [0; 8],
+                host_down: [false; 64],
+                awaiting_release: false,
                 typed: VecDeque::new(),
             })),
         }
@@ -46,10 +59,49 @@ impl KeyMatrix {
             return;
         }
         let mut rows = self.rows.borrow_mut();
+        let index = usize::from(row);
         if down {
-            rows.bits[usize::from(row)] |= mask;
+            rows.held[index] |= mask;
         } else {
-            rows.bits[usize::from(row)] &= !mask;
+            rows.held[index] &= !mask;
+            rows.pending[index] &= !mask;
+        }
+    }
+
+    fn press_host(&mut self, key: HostKey) {
+        let id = usize::from(key.id());
+        if id >= 64 {
+            return;
+        }
+        let mut rows = self.rows.borrow_mut();
+        if rows.host_down[id] {
+            return;
+        }
+        rows.host_down[id] = true;
+        let (row, bit) = place(key);
+        let index = usize::from(row);
+        let mask = LIVE[index] & (1 << bit);
+        rows.held[index] |= mask;
+        rows.pending[index] &= !mask;
+        rows.seen[index] &= !mask;
+    }
+
+    fn release_host(&mut self, key: HostKey) {
+        let id = usize::from(key.id());
+        if id >= 64 {
+            return;
+        }
+        let mut rows = self.rows.borrow_mut();
+        if !rows.host_down[id] {
+            return;
+        }
+        rows.host_down[id] = false;
+        let (row, bit) = place(key);
+        let index = usize::from(row);
+        let mask = LIVE[index] & (1 << bit);
+        rows.held[index] &= !mask;
+        if (rows.seen[index] & mask) == 0 {
+            rows.pending[index] |= mask;
         }
     }
 }
@@ -100,11 +152,11 @@ fn place(key: HostKey) -> (u8, u8) {
         HostKey::Period => (5, 6),
         HostKey::Slash => (5, 7),
         HostKey::Enter => (6, 0),
-        HostKey::Clear | HostKey::Backspace => (6, 1),
+        HostKey::Clear => (6, 1),
         HostKey::Escape => (6, 2),
         HostKey::Up => (6, 3),
         HostKey::Down => (6, 4),
-        HostKey::Left => (6, 5),
+        HostKey::Left | HostKey::Backspace => (6, 5),
         HostKey::Right => (6, 6),
         HostKey::Space => (6, 7),
         HostKey::Shift => (7, 0),
@@ -116,16 +168,14 @@ impl Keyboard for KeyMatrix {
         let Some(key) = HostKey::from_id(key) else {
             return;
         };
-        let (row, bit) = place(key);
-        self.set_down(row, bit, true);
+        self.press_host(key);
     }
 
     fn key_up(&mut self, key: u16) {
         let Some(key) = HostKey::from_id(key) else {
             return;
         };
-        let (row, bit) = place(key);
-        self.set_down(row, bit, false);
+        self.release_host(key);
     }
 
     fn typed_char(&mut self, ch: char) {
@@ -136,7 +186,7 @@ impl Keyboard for KeyMatrix {
     }
 }
 
-/// Model I legend. `@` is the `@` key. `"` is SHIFT and `2`. A lowercase letter adds SHIFT.
+/// Model I legend. `@` is the `@` key. `"` is SHIFT and `2`. A lowercase letter leaves SHIFT up.
 fn chord(ch: char) -> Option<Chord> {
     let (key, shift) = legend(ch)?;
     let (row, bit) = place(key);
@@ -155,11 +205,8 @@ fn chord(ch: char) -> Option<Chord> {
 }
 
 fn legend(ch: char) -> Option<(HostKey, bool)> {
-    if ch.is_ascii_uppercase() {
-        return Some((letter(ch), false));
-    }
-    if ch.is_ascii_lowercase() {
-        return Some((letter(ch.to_ascii_uppercase()), true));
+    if ch.is_ascii_alphabetic() {
+        return Some((letter(ch.to_ascii_uppercase()), false));
     }
     if ch.is_ascii_digit() {
         return Some((digit(ch), false));
@@ -254,18 +301,44 @@ impl Device for KeyMatrix {
         let mut value = 0;
         for row in 0..8 {
             if (select & (1 << row)) != 0 {
-                value |= rows.bits[row];
+                value |= rows.held[row] | rows.pending[row];
                 if let Some(typed) = typed {
                     value |= typed[row];
                 }
             }
         }
-        let scanned = rows.typed.front_mut().is_some_and(|chord| {
-            chord.unseen &= !select;
-            chord.unseen == 0
-        });
-        if scanned {
-            rows.typed.pop_front();
+        // After a key is seen, Level I waits until every row reads clear.
+        // A tap that arrives during that wait stays stored and does not hold
+        // the wait open. The next probe still sees it.
+        if select.count_ones() > 1 {
+            if rows.awaiting_release {
+                value = 0;
+                for row in 0..8 {
+                    if (select & (1 << row)) != 0 {
+                        value |= rows.held[row];
+                        if let Some(typed) = typed {
+                            value |= typed[row];
+                        }
+                    }
+                }
+                if value == 0 {
+                    rows.awaiting_release = false;
+                }
+            } else if value != 0 {
+                rows.awaiting_release = true;
+            }
+        }
+        if select.is_power_of_two() {
+            let row = select.trailing_zeros() as usize;
+            rows.seen[row] |= rows.held[row] | rows.pending[row];
+            rows.pending[row] = 0;
+            let scanned = rows.typed.front_mut().is_some_and(|chord| {
+                chord.unseen &= !select;
+                chord.unseen == 0
+            });
+            if scanned {
+                rows.typed.pop_front();
+            }
         }
         value
     }
@@ -274,7 +347,11 @@ impl Device for KeyMatrix {
 
     fn reset(&mut self) {
         let mut rows = self.rows.borrow_mut();
-        rows.bits = [0; 8];
+        rows.held = [0; 8];
+        rows.pending = [0; 8];
+        rows.seen = [0; 8];
+        rows.host_down = [false; 64];
+        rows.awaiting_release = false;
         rows.typed.clear();
     }
 
@@ -339,7 +416,7 @@ mod tests {
         assert_eq!(bus.read(0x3840), 0x04);
         keys.key_down(HostKey::Backspace.id());
         keys.key_down(HostKey::Clear.id());
-        assert_eq!(bus.read(0x3840), 0x06);
+        assert_eq!(bus.read(0x3840), 0x26);
         keys.key_up(HostKey::Escape.id());
         keys.key_up(HostKey::Backspace.id());
         keys.key_up(HostKey::Clear.id());
@@ -370,10 +447,13 @@ mod tests {
         keys.typed_char('a');
         keys.typed_char('B');
         assert_eq!(bus.read(0x3801), 0x02);
-        assert_eq!(bus.read(0x3880), 0x01);
+        assert_eq!(bus.read(0x3880), 0);
         assert_eq!(bus.read(0x3801), 0x04);
         assert_eq!(bus.read(0x3801), 0);
+        keys.typed_char('c');
         assert_eq!(bus.read(0x3880), 0);
+        assert_eq!(bus.read(0x3801), 0x08);
+        assert_eq!(bus.read(0x3801), 0);
 
         keys.key_down(crate::HostKey::A.id());
         keys.typed_char('!');
@@ -389,5 +469,42 @@ mod tests {
         assert_eq!(bus.read(0x3840), 0x01);
         Device::reset(&mut keys);
         assert_eq!(bus.read(0x3840), 0);
+    }
+
+    #[test]
+    fn a_tap_survives_the_all_rows_probe_and_a_repeat_does_not_stick() {
+        use crate::{HostKey, Keyboard};
+
+        let mut keys = KeyMatrix::new();
+        let mut bus = Bus::new();
+        bus.attach_memory(0x3800, 0x3C00, keys.clone()).unwrap();
+        keys.key_down(HostKey::C.id());
+        keys.key_up(HostKey::C.id());
+        assert_eq!(bus.read(0x387F), 0x08);
+        assert_eq!(bus.read(0x3801), 0x08);
+        assert_eq!(bus.read(0x387F), 0);
+
+        keys.key_down(HostKey::Enter.id());
+        assert_eq!(bus.read(0x387F), 0x01);
+        keys.key_down(HostKey::Enter.id());
+        assert_eq!(bus.read(0x3840), 0x01);
+        keys.key_up(HostKey::Enter.id());
+        assert_eq!(bus.read(0x3840), 0);
+
+        keys.key_down(HostKey::C.id());
+        assert_eq!(bus.read(0x387F), 0x08);
+        assert_eq!(bus.read(0x3801), 0x08);
+        keys.key_up(HostKey::C.id());
+        keys.key_down(HostKey::Digit0.id());
+        keys.key_up(HostKey::Digit0.id());
+        assert_eq!(bus.read(0x387F), 0);
+        assert_eq!(bus.read(0x387F), 0x01);
+        assert_eq!(bus.read(0x3810), 0x01);
+        assert_eq!(bus.read(0x387F), 0);
+
+        keys.typed_char('c');
+        assert_eq!(bus.read(0x387F), 0x08);
+        assert_eq!(bus.read(0x3801), 0x08);
+        assert_eq!(bus.read(0x3801), 0);
     }
 }
