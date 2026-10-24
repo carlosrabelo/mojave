@@ -117,4 +117,21 @@ mod tests {
         built.key_down(HostKey::Escape.id());
         assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
     }
+
+    #[test]
+    fn a_typed_z_is_unshifted_and_a_quote_holds_shift() {
+        let mut built = machine();
+        built.typed_char('z');
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xF7);
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
+        built.typed_char('"');
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xEF);
+        assert_eq!(built.bus().borrow_mut().read_port(0xDFFE), 0xFE);
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
+        built.typed_char('a');
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
+        assert_eq!(built.bus().borrow_mut().read_port(0xFDFE), 0xEF);
+        built.typed_char('\u{01}');
+        assert_eq!(built.bus().borrow_mut().read_port(0xFDFE), 0xFF);
+    }
 }

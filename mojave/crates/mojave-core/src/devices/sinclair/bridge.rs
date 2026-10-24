@@ -84,7 +84,12 @@ impl Keyboard for Bridge {
         self.keys.set_down(row, bit, false);
     }
 
-    fn typed_char(&mut self, _ch: char) {}
+    fn typed_char(&mut self, ch: char) {
+        let Some(rows) = super::typing::rows_for(ch) else {
+            return;
+        };
+        self.keys.type_chord(rows);
+    }
 }
 
 #[cfg(test)]
@@ -107,5 +112,23 @@ mod tests {
         assert_eq!(keys.pressed(0xFE), 0);
         bridge.key_down(HostKey::RightShift.id());
         assert_eq!(keys.pressed(0xFE), 0x10);
+    }
+
+    #[test]
+    fn a_typed_z_is_unshifted_and_a_quote_holds_shift_until_both_rows_are_read() {
+        let keys = KeyMatrix::new();
+        let mut bridge = Bridge::new(keys.clone());
+        bridge.typed_char('z');
+        assert_eq!(keys.pressed(0xFE), 0x08);
+        assert_eq!(keys.pressed(0xFE), 0);
+        bridge.typed_char('"');
+        assert_eq!(keys.pressed(0xFE), 0x10);
+        assert_eq!(keys.pressed(0xDF), 0x01);
+        assert_eq!(keys.pressed(0xFE), 0);
+        bridge.typed_char('a');
+        assert_eq!(keys.pressed(0xFE), 0);
+        assert_eq!(keys.pressed(0xFD), 0x10);
+        bridge.typed_char('\u{01}');
+        assert_eq!(keys.pressed(0xFD), 0);
     }
 }
