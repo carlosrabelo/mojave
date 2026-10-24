@@ -1,4 +1,4 @@
-//! `mojave.ini` beside the process, or the file named by `MOJAVE_INI`.
+//! `mojave.ini` in the working directory, or the file named by `MOJAVE_INI`.
 //!
 //! The `[roms]` section maps an alias to a filesystem path. Other sections are ignored.
 
@@ -21,22 +21,22 @@ impl Roms {
         }
     }
 
-    /// `MOJAVE_INI` when it is set, otherwise `mojave.ini` beside the executable.
+    /// `MOJAVE_INI` when it is set, otherwise `mojave.ini` in the working directory.
     ///
-    /// A missing beside-file is an empty map. A set `MOJAVE_INI` that cannot be
-    /// read is an error.
+    /// A missing working-directory file is an empty map. A set `MOJAVE_INI` that
+    /// cannot be read is an error.
     pub fn from_process() -> Result<Self, LoadError> {
         let explicit = std::env::var_os("MOJAVE_INI").map(PathBuf::from);
-        Self::open(explicit.as_deref(), &beside_process())
+        Self::open(explicit.as_deref(), &in_working_directory())
     }
 
-    /// Read `explicit` when present, otherwise `beside` when that file exists.
-    pub fn open(explicit: Option<&Path>, beside: &Path) -> Result<Self, LoadError> {
+    /// Read `explicit` when present, otherwise `working` when that file exists.
+    pub fn open(explicit: Option<&Path>, working: &Path) -> Result<Self, LoadError> {
         if let Some(path) = explicit {
             return Self::read(path);
         }
-        if beside.is_file() {
-            return Self::read(beside);
+        if working.is_file() {
+            return Self::read(working);
         }
         Ok(Self::empty())
     }
@@ -66,7 +66,7 @@ impl Roms {
             if key.is_empty() {
                 continue;
             }
-            aliases.insert(key.to_string(), PathBuf::from(value.trim()));
+            aliases.insert(key.to_string(), home_path(value.trim()));
         }
         Self { aliases }
     }
@@ -88,11 +88,25 @@ impl Roms {
     }
 }
 
-fn beside_process() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(|dir| dir.join("mojave.ini")))
-        .unwrap_or_else(|| PathBuf::from("mojave.ini"))
+fn home_path(value: &str) -> PathBuf {
+    if value == "~" {
+        return std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(value));
+    }
+    let Some(rest) = value.strip_prefix("~/") else {
+        return PathBuf::from(value);
+    };
+    match std::env::var_os("HOME") {
+        Some(home) => PathBuf::from(home).join(rest),
+        None => PathBuf::from(value),
+    }
+}
+
+fn in_working_directory() -> PathBuf {
+    std::env::current_dir()
+        .map(|dir| dir.join("mojave.ini"))
+        .unwrap_or_else(|_| PathBuf::from("mojave.ini"))
 }
 
 #[cfg(test)]
@@ -122,6 +136,11 @@ mod tests {
         assert_eq!(roms.expand(Path::new("cart")), PathBuf::from("/second"));
         assert_eq!(roms.expand(Path::new("screen")), PathBuf::from("screen"));
         assert_eq!(roms.expand(Path::new("blank")), PathBuf::from(""));
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let roms = Roms::parse("[roms]\ncart=~/roms/a.bin\nhere=~\nkept=~user/a\n");
+        assert_eq!(roms.expand(Path::new("cart")), home.join("roms/a.bin"));
+        assert_eq!(roms.expand(Path::new("here")), home);
+        assert_eq!(roms.expand(Path::new("kept")), PathBuf::from("~user/a"));
     }
 
     struct TempDir(PathBuf);
@@ -148,16 +167,20 @@ mod tests {
     }
 
     #[test]
-    fn mojave_ini_beside_the_process_fills_aliases_until_the_env_path_is_set() {
-        let dir = TempDir::new("beside");
-        let beside = dir.write("mojave.ini", "[roms]\ncart=/from-beside\n");
+    fn mojave_ini_in_the_working_directory_fills_aliases_until_the_env_path_is_set() {
+        let dir = TempDir::new("working");
+        let working = dir.write("mojave.ini", "[roms]\ncart=/from-working\n");
         let explicit = dir.write("other.ini", "[roms]\ncart=/from-env\n");
         let missing = dir.0.join("absent.ini");
-
-        let from_beside = Roms::open(None, &beside).unwrap();
         assert_eq!(
-            from_beside.expand(Path::new("cart")),
-            PathBuf::from("/from-beside")
+            super::in_working_directory(),
+            std::env::current_dir().unwrap().join("mojave.ini")
+        );
+
+        let from_working = Roms::open(None, &working).unwrap();
+        assert_eq!(
+            from_working.expand(Path::new("cart")),
+            PathBuf::from("/from-working")
         );
         assert_eq!(
             Roms::open(None, &missing)
@@ -166,13 +189,13 @@ mod tests {
             PathBuf::from("cart")
         );
 
-        let from_env = Roms::open(Some(&explicit), &beside).unwrap();
+        let from_env = Roms::open(Some(&explicit), &working).unwrap();
         assert_eq!(
             from_env.expand(Path::new("cart")),
             PathBuf::from("/from-env")
         );
         assert!(matches!(
-            Roms::open(Some(&missing), &beside),
+            Roms::open(Some(&missing), &working),
             Err(LoadError::File { .. })
         ));
     }
