@@ -119,5 +119,33 @@ mod tests {
             (u32::from(DEFAULT_WIDTH) * 2, u32::from(DEFAULT_HEIGHT) * 2)
         );
         assert_eq!(shown.first_pixel, snow_0);
+
+        let contract = Contract {
+            id: "level-i",
+            guest_cpu_clock_hz: 0,
+            default_load: 0,
+            rom: None::<AddressRange>,
+            ram: None,
+            factory: level_i_with_a,
+        };
+        let (status, shown) = run_session(
+            ["--machine", "level-i", "--scale", "1"],
+            &Registry::new(vec![contract]),
+            Limit::Frames(1),
+            Some("dummy"),
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(status, 0, "{}", String::from_utf8_lossy(&stderr));
+        let shown = shown.expect("level i frame");
+        assert_eq!((shown.client_width, shown.client_height), (384, 192));
+        assert_eq!(shown.pixel_3_1, 0xFFFF_FFFF);
+        assert_eq!(shown.first_pixel, 0xFF00_0000);
+    }
+
+    fn level_i_with_a() -> Machine<Box<dyn Cpu>> {
+        let machine = mojave_core::machines::trs80m1l1::machine();
+        machine.bus().borrow_mut().write(0x3C00, 0x41);
+        machine
     }
 }

@@ -37,7 +37,7 @@ mod ffi {
         fn widget_visible(self: &Shell) -> bool;
         fn widget_width(self: &Shell) -> u32;
         fn widget_height(self: &Shell) -> u32;
-        fn widget_pixel(self: &Shell, x: u32) -> u32;
+        fn widget_pixel(self: &Shell, x: u32, y: u32) -> u32;
         fn press_key(self: Pin<&mut Shell>, key: u16, text: &str);
         fn release_key(self: Pin<&mut Shell>, key: u16);
         fn press_f12(self: Pin<&mut Shell>);
@@ -146,14 +146,14 @@ impl Host {
     fn install(&mut self, contract: Contract) {
         let mut machine = contract.machine();
         machine.set_guest_cpu_clock_hz(contract.guest_cpu_clock_hz);
-        let Some(screen) = machine.request_screen(
-            &mut self.screens,
-            Some("main"),
-            DEFAULT_WIDTH,
-            DEFAULT_HEIGHT,
-        ) else {
+        let (width, height) = machine
+            .screen_size()
+            .unwrap_or((DEFAULT_WIDTH, DEFAULT_HEIGHT));
+        let mut screens = ScreenRegistry::new();
+        let Some(screen) = machine.request_screen(&mut screens, Some("main"), width, height) else {
             return;
         };
+        self.screens = screens;
         self.screen = screen;
         self.clock = Clock::new(contract.guest_cpu_clock_hz);
         self.clock.reset();
@@ -366,12 +366,12 @@ mod tests {
             (shell.widget_width(), shell.widget_height()),
             (u32::from(DEFAULT_WIDTH), u32::from(DEFAULT_HEIGHT))
         );
-        assert_eq!(shell.widget_pixel(0), snow.get_pixel(0, 0));
-        assert_eq!(shell.widget_pixel(1), snow.get_pixel(1, 0));
+        assert_eq!(shell.widget_pixel(0, 0), snow.get_pixel(0, 0));
+        assert_eq!(shell.widget_pixel(1, 0), snow.get_pixel(1, 0));
 
         assert!(shell.pin_mut().select_machine("fixture"));
         shell.pin_mut().tick();
-        assert_eq!(shell.widget_pixel(0), 0xFF00_00AA);
+        assert_eq!(shell.widget_pixel(0, 0), 0xFF00_00AA);
 
         shell.pin_mut().press_key(0x41, "A");
         shell.pin_mut().release_key(0x41);
@@ -407,5 +407,32 @@ mod tests {
         assert!(shell.pin_mut().choose_reset());
         assert!(EDGES.with(|edges| edges.borrow().is_empty()));
         assert_eq!(RESETS.with(|resets| resets.get()), 2);
+    }
+
+    fn level_i_with_a() -> Machine<Box<dyn Cpu>> {
+        let machine = mojave_core::machines::trs80m1l1::machine();
+        machine.bus().borrow_mut().write(0x3C00, 0x41);
+        machine
+    }
+
+    #[test]
+    fn the_level_i_frame_is_384_by_192_and_paints_a() {
+        let _window = one_window();
+        let contract = Contract {
+            id: "fixture",
+            guest_cpu_clock_hz: 0,
+            default_load: 0,
+            rom: None,
+            ram: None,
+            factory: level_i_with_a,
+        };
+        let mut shell = open_offscreen(Registry::new(vec![contract]));
+        assert!(!shell.is_null());
+        shell.pin_mut().present();
+        assert!(shell.pin_mut().select_machine("fixture"));
+        assert_eq!((shell.widget_width(), shell.widget_height()), (384, 192));
+        shell.pin_mut().tick();
+        assert_eq!(shell.widget_pixel(3, 1), 0xFFFF_FFFF);
+        assert_eq!(shell.widget_pixel(0, 1), 0xFF00_0000);
     }
 }

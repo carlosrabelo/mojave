@@ -16,6 +16,7 @@ pub struct Machine<C: Cpu> {
     bus: SharedBus,
     devices: Vec<Rc<RefCell<dyn Device>>>,
     guest_cpu_clock_hz: u32,
+    screen_size: Option<(u16, u16)>,
     screen: Option<SharedFramebuffer>,
     video: Option<Rc<RefCell<dyn Video>>>,
     keyboard: Option<Rc<RefCell<dyn Keyboard>>>,
@@ -57,6 +58,7 @@ impl<C: Cpu> Machine<C> {
             bus,
             devices: Vec::new(),
             guest_cpu_clock_hz: 0,
+            screen_size: None,
             screen: None,
             video: None,
             keyboard: None,
@@ -77,6 +79,18 @@ impl<C: Cpu> Machine<C> {
     /// The bus shared with the CPU. Callers attach port devices here.
     pub fn bus(&self) -> SharedBus {
         Rc::clone(&self.bus)
+    }
+
+    /// Width and height of screen `main`, when this preset has a display.
+    ///
+    /// A display frontend requests that size. A headless run leaves [`Machine::screen`] unset.
+    pub fn screen_size(&self) -> Option<(u16, u16)> {
+        self.screen_size
+    }
+
+    /// Record the size a display frontend should request for screen `main`.
+    pub fn set_screen_size(&mut self, width: u16, height: u16) {
+        self.screen_size = Some((width, height));
     }
 
     /// The screen this machine requested, if it asked for one.

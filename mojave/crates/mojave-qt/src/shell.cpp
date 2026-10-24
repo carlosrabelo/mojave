@@ -109,14 +109,14 @@ std::uint32_t Shell::widget_height() const {
     return static_cast<std::uint32_t>(inner->screen->height());
 }
 
-std::uint32_t Shell::widget_pixel(std::uint32_t x) const {
+std::uint32_t Shell::widget_pixel(std::uint32_t x, std::uint32_t y) const {
     QImage image(inner->screen->size(), QImage::Format_RGBA8888);
     image.fill(Qt::red);
     inner->screen->render(&image);
-    if (static_cast<int>(x) >= image.width()) {
+    if (static_cast<int>(x) >= image.width() || static_cast<int>(y) >= image.height()) {
         return 0;
     }
-    return pack(image.pixel(static_cast<int>(x), 0));
+    return pack(image.pixel(static_cast<int>(x), static_cast<int>(y)));
 }
 
 void Shell::press_key(std::uint16_t key, rust::Str text) {

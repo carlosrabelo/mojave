@@ -7,6 +7,7 @@ use crate::{Cpu, Machine, Memory, Z80};
 pub fn machine() -> Machine<Box<dyn Cpu>> {
     let mut machine = Machine::new(Box::new(Z80::new()) as Box<dyn Cpu>);
     machine.set_guest_cpu_clock_hz(1_774_080);
+    machine.set_screen_size(384, 192);
     machine
         .attach_device(0x0000, 0x1000, Memory::new(0x1000, true))
         .expect("rom");
@@ -41,6 +42,7 @@ mod tests {
     fn rom_keeps_a_loaded_byte_and_ignores_a_guest_write() {
         let built = machine();
         assert!(built.screen().is_none());
+        assert_eq!(built.screen_size(), Some((384, 192)));
         assert_eq!(built.guest_cpu_clock_hz(), 1_774_080);
         let bus = built.bus();
         bus.borrow_mut().load(0x0000, &[0xC3]);

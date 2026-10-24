@@ -25,6 +25,8 @@ pub(crate) struct Shown {
     pub client_height: u32,
     pub first_pixel: u32,
     pub pixel_1_0: u32,
+    /// Client pixel at column 3, row 1. At scale 1 this is the framebuffer pixel.
+    pub pixel_3_1: u32,
 }
 
 pub(crate) fn show(
@@ -105,6 +107,7 @@ pub(crate) fn show(
                 client_height,
                 first_pixel: read_pixel(&canvas, 0, 0)?,
                 pixel_1_0: read_pixel(&canvas, 1, 0)?,
+                pixel_3_1: read_pixel(&canvas, 3, 1)?,
             });
             first = false;
         }

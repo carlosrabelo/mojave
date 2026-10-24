@@ -15,7 +15,7 @@ public:
     bool widget_visible() const;
     std::uint32_t widget_width() const;
     std::uint32_t widget_height() const;
-    std::uint32_t widget_pixel(std::uint32_t x) const;
+    std::uint32_t widget_pixel(std::uint32_t x, std::uint32_t y) const;
     void press_key(std::uint16_t key, rust::Str text);
     void release_key(std::uint16_t key);
     void press_f12();

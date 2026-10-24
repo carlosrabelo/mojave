@@ -78,9 +78,10 @@ pub(crate) fn run_session(
     let mut machine = contract.machine();
     machine.set_guest_cpu_clock_hz(contract.guest_cpu_clock_hz);
     let mut screens = ScreenRegistry::new();
-    let Some(screen) =
-        machine.request_screen(&mut screens, Some("main"), DEFAULT_WIDTH, DEFAULT_HEIGHT)
-    else {
+    let (width, height) = machine
+        .screen_size()
+        .unwrap_or((DEFAULT_WIDTH, DEFAULT_HEIGHT));
+    let Some(screen) = machine.request_screen(&mut screens, Some("main"), width, height) else {
         let _ = writeln!(stderr, "screen main was not created");
         return (1, None);
     };
