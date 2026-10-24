@@ -10,6 +10,7 @@ pub mod keyboard;
 pub mod m6502;
 pub mod m6507;
 pub mod machine;
+pub mod machines;
 pub mod memory;
 pub mod port;
 pub mod screen;

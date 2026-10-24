@@ -1,0 +1,3 @@
+//! Preset machines. Each folder is one registry id.
+
+pub mod trs80m1l1;

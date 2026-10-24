@@ -53,6 +53,7 @@ impl Registry {
             crate::presets::z80(),
             crate::presets::m6502(),
             crate::presets::m6507(),
+            crate::presets::trs80m1l1(),
         ])
     }
 
@@ -113,11 +114,12 @@ mod tests {
     }
 
     #[test]
-    fn the_builtin_registry_has_the_three_basic_presets() {
+    fn the_builtin_registry_lists_the_basic_presets_and_trs80m1l1() {
         let registry = Registry::builtin();
         assert!(registry.lookup("z80").is_some());
         assert!(registry.lookup("m6502").is_some());
         assert!(registry.lookup("m6507").is_some());
+        assert!(registry.lookup("trs80m1l1").is_some());
     }
 
     #[test]
