@@ -9,29 +9,56 @@ use crate::{Cpu, Device, Machine, Memory, Z80};
 
 /// Shared 1 KiB so the `0xC000` mirror writes the same cells as `0x4000`.
 #[derive(Clone)]
-struct Ram(Rc<RefCell<Memory>>);
+struct Ram {
+    cells: Rc<RefCell<Memory>>,
+    fetch_trap: bool,
+}
 
 impl Ram {
     fn new() -> Self {
-        Self(Rc::new(RefCell::new(Memory::new(0x400, false))))
+        Self {
+            cells: Rc::new(RefCell::new(Memory::new(0x400, false))),
+            fetch_trap: false,
+        }
+    }
+
+    /// Same cells, with the video fetch trap. No direct pointer, so fetches hit [`Device::fetch`].
+    fn mirror(&self) -> Self {
+        Self {
+            cells: Rc::clone(&self.cells),
+            fetch_trap: true,
+        }
     }
 }
 
 impl Device for Ram {
     fn read(&mut self, address: u16) -> u8 {
-        self.0.borrow_mut().read(address)
+        self.cells.borrow_mut().read(address)
+    }
+
+    fn fetch(&mut self, address: u16) -> u8 {
+        let byte = self.read(address);
+        if self.fetch_trap && byte & 0x40 == 0 {
+            0x00
+        } else {
+            byte
+        }
     }
 
     fn write(&mut self, address: u16, value: u8) {
-        self.0.borrow_mut().write(address, value);
+        self.cells.borrow_mut().write(address, value);
     }
 
     fn load(&mut self, offset: u16, bytes: &[u8]) {
-        Device::load(&mut *self.0.borrow_mut(), offset, bytes);
+        Device::load(&mut *self.cells.borrow_mut(), offset, bytes);
     }
 
     fn direct_pointer(&mut self, offset: usize) -> *mut u8 {
-        self.0.borrow_mut().direct_pointer(offset)
+        if self.fetch_trap {
+            std::ptr::null_mut()
+        } else {
+            self.cells.borrow_mut().direct_pointer(offset)
+        }
     }
 }
 
@@ -48,8 +75,12 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x4000, 0x4400, ram.clone())
         .expect("ram");
-    machine.attach_device(0xC000, 0xC400, ram).expect("mirror");
-    machine.set_video(Video);
+    machine
+        .attach_device(0xC000, 0xC400, ram.mirror())
+        .expect("mirror");
+    let video = Video::new();
+    machine.set_video(video.clone());
+    machine.add_owned_device(video);
     let keys = KeyMatrix::new();
     machine.set_keyboard(Bridge::new(keys.clone()));
     let port = PortFe::new(keys, Cassette::new());
@@ -106,12 +137,12 @@ mod tests {
     }
 
     #[test]
-    fn a_host_z_clears_bit_3_on_port_fe() {
+    fn a_host_z_clears_bit_1_on_port_fe() {
         use crate::HostKey;
 
         let mut built = machine();
         built.key_down(HostKey::Z.id());
-        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xF7);
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFD);
         built.key_up(HostKey::Z.id());
         assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
         built.key_down(HostKey::Escape.id());
@@ -122,16 +153,52 @@ mod tests {
     fn a_typed_z_is_unshifted_and_a_quote_holds_shift() {
         let mut built = machine();
         built.typed_char('z');
-        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xF7);
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFD);
         assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
         built.typed_char('"');
-        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xEF);
-        assert_eq!(built.bus().borrow_mut().read_port(0xDFFE), 0xFE);
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFE);
+        assert_eq!(built.bus().borrow_mut().read_port(0xDFFE), 0xEF);
         assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
         built.typed_char('a');
         assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
-        assert_eq!(built.bus().borrow_mut().read_port(0xFDFE), 0xEF);
+        assert_eq!(built.bus().borrow_mut().read_port(0xFDFE), 0xFE);
         built.typed_char('\u{01}');
         assert_eq!(built.bus().borrow_mut().read_port(0xFDFE), 0xFF);
+    }
+
+    #[test]
+    fn a_mirror_fetch_of_a_glyph_is_nop_and_halt_stays_halt() {
+        use crate::Cpu;
+
+        let mut built = machine();
+        let bus = built.bus();
+        {
+            let mut bus = bus.borrow_mut();
+            bus.write(0xC000, 0x1D);
+            bus.write(0xC001, 0x76);
+            bus.write(0xC002, 0xB0);
+            assert_eq!(bus.read(0xC000), 0x1D);
+            assert_eq!(bus.fetch(0xC000), 0);
+            assert_eq!(bus.read(0x4000), 0x1D);
+            assert_eq!(bus.fetch(0x4000), 0x1D);
+            assert_eq!(bus.fetch(0xC001), 0x76);
+            assert_eq!(bus.read(0xC002), 0xB0);
+            assert_eq!(bus.fetch(0xC002), 0);
+            bus.load(0x0000, &[0xC3, 0x00, 0xC0]);
+        }
+        built.cpu_mut().update_page_table();
+        built.step();
+        built.step();
+        let pc = built
+            .cpu()
+            .registers()
+            .into_iter()
+            .find(|r| r.name == "PC")
+            .map(|r| r.value)
+            .unwrap_or(0);
+        assert_eq!(pc, 0xC001);
+        assert!(!built.cpu().halted());
+        built.step();
+        assert!(built.cpu().halted());
     }
 }

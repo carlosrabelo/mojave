@@ -614,12 +614,12 @@ mod tests {
     }
 
     #[test]
-    fn a_zx80_z_clears_bit_3_on_port_fe() {
+    fn a_zx80_z_clears_bit_1_on_port_fe() {
         let mut host = Host::open(Registry::builtin());
         assert!(host.start_machine("zx80"));
         host.key_down(super::host_key_from_qt(0x5A));
         let bus = host.machine.as_ref().unwrap().bus();
-        assert_eq!(bus.borrow_mut().read_port(0xFEFE), 0xF7);
+        assert_eq!(bus.borrow_mut().read_port(0xFEFE), 0xFD);
         host.key_up(super::host_key_from_qt(0x5A));
         assert_eq!(bus.borrow_mut().read_port(0xFEFE), 0xFF);
     }

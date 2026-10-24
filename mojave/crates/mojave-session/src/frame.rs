@@ -1,8 +1,8 @@
 //! One guest frame.
 //!
 //! `step_for_frame` runs instructions until the frame budget is spent or the
-//! caller asks to stop. A halted CPU still ticks devices for the cycles that
-//! remain. `refresh` runs once after those steps, then pacing runs once.
+//! caller asks to stop. A halted CPU still steps, so a pending interrupt can
+//! resume it. `refresh` runs once after those steps, then pacing runs once.
 
 use mojave_core::{Cpu, Machine};
 
@@ -11,8 +11,8 @@ use crate::Clock;
 /// Run one frame at `frame_hz`.
 ///
 /// Returns the guest cycles accounted for this frame. `stop` ends the frame
-/// before the next instruction. A halted CPU does not end it: the remaining
-/// cycles go to `tick` on the owned devices. After the steps, `refresh` runs
+/// before the next instruction. A halted CPU does not end it: `step` still
+/// runs so a pending interrupt can resume it. After the steps, `refresh` runs
 /// once, including when the CPU is halted.
 pub fn step_for_frame<C: Cpu>(
     machine: &mut Machine<C>,
@@ -24,12 +24,6 @@ pub fn step_for_frame<C: Cpu>(
     let mut spent = 0;
     while spent < budget {
         if stop() {
-            break;
-        }
-        if machine.cpu().halted() {
-            let rest = budget - spent;
-            machine.tick(rest);
-            spent = budget;
             break;
         }
         spent = spent.saturating_add(machine.step());
@@ -58,7 +52,9 @@ mod tests {
 
     impl Cpu for Guest {
         fn step(&mut self) -> u32 {
-            self.left -= 1;
+            if self.left > 0 {
+                self.left -= 1;
+            }
             self.each
         }
 
@@ -105,17 +101,17 @@ mod tests {
         let (mut machine, ticks) = machine(0, 4);
         let mut clock = Clock::new(1_000_000_000);
         let spent = step_for_frame(&mut machine, &mut clock, 1_000_000_000, || false);
-        assert_eq!(spent, 1);
-        assert_eq!(ticks.borrow().as_slice(), &[1]);
+        assert_eq!(spent, 4);
+        assert_eq!(ticks.borrow().as_slice(), &[4]);
     }
 
     #[test]
-    fn a_halt_mid_frame_ticks_only_the_remainder() {
+    fn a_halt_mid_frame_keeps_stepping() {
         let (mut machine, ticks) = machine(1, 4);
         let mut clock = Clock::new(10_000_000);
         let spent = step_for_frame(&mut machine, &mut clock, 1_000_000, || false);
-        assert_eq!(spent, 10);
-        assert_eq!(ticks.borrow().as_slice(), &[4, 6]);
+        assert_eq!(spent, 12);
+        assert_eq!(ticks.borrow().as_slice(), &[4, 4, 4]);
     }
 
     #[test]
@@ -149,7 +145,7 @@ mod tests {
         });
         let mut clock = Clock::new(1_000_000_000);
         let spent = step_for_frame(&mut halted, &mut clock, 1_000_000_000, || false);
-        assert_eq!(spent, 1);
+        assert_eq!(spent, 4);
         assert_eq!(*calls.borrow(), 1);
         assert_eq!(
             halted.screen().unwrap().borrow().get_pixel(0, 0),
@@ -162,6 +158,77 @@ mod tests {
         bare.request_screen(&mut registry, Some("main"), 4, 4);
         bare.refresh();
         assert_eq!(bare.screen().unwrap().borrow().get_pixel(0, 0), 0xFF00_0000);
+    }
+
+    struct WaitInt {
+        bus: Option<SharedBus>,
+        halted: bool,
+        int_line: bool,
+    }
+
+    impl Cpu for WaitInt {
+        fn step(&mut self) -> u32 {
+            if self.int_line {
+                self.halted = false;
+                return 13;
+            }
+            4
+        }
+
+        fn halted(&self) -> bool {
+            self.halted
+        }
+
+        fn set_int(&mut self, active: bool) {
+            self.int_line = active;
+        }
+
+        fn int_line(&self) -> bool {
+            self.int_line
+        }
+
+        fn bus_slot(&mut self) -> &mut Option<SharedBus> {
+            &mut self.bus
+        }
+    }
+
+    struct Pulse {
+        elapsed: u32,
+        line: bool,
+    }
+
+    impl Device for Pulse {
+        fn read(&mut self, _address: u16) -> u8 {
+            0
+        }
+
+        fn write(&mut self, _address: u16, _value: u8) {}
+
+        fn tick(&mut self, cycles: u32) {
+            self.elapsed = self.elapsed.saturating_add(cycles);
+            self.line = self.elapsed >= 8;
+        }
+
+        fn irq(&self) -> bool {
+            self.line
+        }
+    }
+
+    #[test]
+    fn a_halted_cpu_accepts_int_in_the_same_frame() {
+        let mut machine = Machine::new(WaitInt {
+            bus: None,
+            halted: true,
+            int_line: false,
+        });
+        machine.add_owned_device(Pulse {
+            elapsed: 0,
+            line: false,
+        });
+        let mut clock = Clock::new(1_000_000);
+        let spent = step_for_frame(&mut machine, &mut clock, 50, || false);
+        assert!(spent >= 8);
+        assert!(!machine.cpu().halted());
     }
 
     #[test]

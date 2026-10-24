@@ -109,12 +109,6 @@ pub(crate) fn show(
                 if until_poll >= 32 {
                     until_poll = 0;
                 }
-                if guest.cpu().halted() {
-                    let rest = budget - spent;
-                    guest.tick(rest);
-                    spent = budget;
-                    break;
-                }
                 spent = spent.saturating_add(guest.step());
             }
             guest.refresh();

@@ -33,6 +33,10 @@ impl Device for Mapped {
         self.0.borrow_mut().read(address)
     }
 
+    fn fetch(&mut self, address: u16) -> u8 {
+        self.0.borrow_mut().fetch(address)
+    }
+
     fn write(&mut self, address: u16, value: u8) {
         self.0.borrow_mut().write(address, value);
     }

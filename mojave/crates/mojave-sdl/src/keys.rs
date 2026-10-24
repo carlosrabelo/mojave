@@ -408,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn a_zx80_z_clears_bit_3_on_port_fe() {
+    fn a_zx80_z_clears_bit_1_on_port_fe() {
         let mut built = Registry::builtin()
             .lookup("zx80")
             .expect("preset")
@@ -422,7 +422,7 @@ mod tests {
             repeat: false,
         };
         assert!(!take_event(Some(&mut built), &down));
-        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xF7);
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFD);
         let up = Event::KeyUp {
             timestamp: 0,
             window_id: 0,

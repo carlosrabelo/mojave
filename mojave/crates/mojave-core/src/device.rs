@@ -7,6 +7,11 @@ pub trait Device {
     /// Read one byte at a device-local address.
     fn read(&mut self, address: u16) -> u8;
 
+    /// Instruction fetch at a device-local address. The default is [`Device::read`].
+    fn fetch(&mut self, address: u16) -> u8 {
+        self.read(address)
+    }
+
     /// Write one byte at a device-local address.
     fn write(&mut self, address: u16, value: u8);
 

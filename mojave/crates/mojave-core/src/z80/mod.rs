@@ -161,6 +161,12 @@ impl Z80 {
         self.pages.read(&mut bus.borrow_mut(), address)
     }
 
+    /// Fetch one opcode byte through the page table.
+    pub fn fetch_byte(&mut self, address: u16) -> u8 {
+        let bus = self.bus();
+        self.pages.fetch(&mut bus.borrow_mut(), address)
+    }
+
     /// Write one byte through the page table. A read-only page misses and uses the bus.
     pub fn write_byte(&mut self, address: u16, value: u8) {
         let bus = self.bus();
@@ -257,7 +263,7 @@ impl Z80 {
     }
 
     fn fetch(&mut self) -> u8 {
-        let byte = self.read_byte(self.pc);
+        let byte = self.fetch_byte(self.pc);
         self.pc = self.pc.wrapping_add(1);
         byte
     }
@@ -344,7 +350,7 @@ impl Cpu for Z80 {
             self.bump_r();
             4
         } else {
-            let opcode = self.read_byte(self.pc);
+            let opcode = self.fetch_byte(self.pc);
             self.bump_r();
             self.pc = self.pc.wrapping_add(1);
             self.opcode = opcode;

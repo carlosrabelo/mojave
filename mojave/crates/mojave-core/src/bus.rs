@@ -95,6 +95,14 @@ impl Bus {
         }
     }
 
+    /// Fetch one opcode byte. Unmapped addresses return `0xFF`.
+    pub fn fetch(&mut self, address: u16) -> u8 {
+        match self.locate(address) {
+            Some((index, offset)) => self.memory[index].device.fetch(offset),
+            None => 0xFF,
+        }
+    }
+
     /// Write one byte. Unmapped addresses change nothing.
     pub fn write(&mut self, address: u16, value: u8) {
         if let Some((index, offset)) = self.locate(address) {
@@ -285,6 +293,7 @@ mod tests {
         let mut bus = Bus::new();
         bus.write(0x1234, 0x42);
         assert_eq!(bus.read(0x1234), 0xFF);
+        assert_eq!(bus.fetch(0x1234), 0xFF);
         assert_eq!(bus.read(0), 0xFF);
     }
 

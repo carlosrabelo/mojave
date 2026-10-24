@@ -1,7 +1,10 @@
 //! ZX-80 video. 32×24 cells of 8×8 in a 256×192 frame at 50 Hz.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::framebuffer::Framebuffer;
-use crate::{SharedBus, Video as VideoDraw};
+use crate::{Device, SharedBus, Video as VideoDraw};
 
 use super::display::{Item, walk};
 use super::glyph::bitmap;
@@ -15,6 +18,15 @@ pub const FRAME_HZ: u32 = 50;
 /// Guest cycles in one frame: `CLOCK_HZ / FRAME_HZ`.
 pub const CYCLES_PER_FRAME: u32 = CLOCK_HZ / FRAME_HZ;
 
+/// Guest cycles in one television scanline.
+pub const CYCLES_PER_SCANLINE: u32 = 207;
+
+#[derive(Default)]
+struct Line {
+    elapsed: u32,
+    asserted: bool,
+}
+
 const I: u8 = 0x0E;
 const COLUMNS: u16 = 32;
 const ROWS: u16 = 24;
@@ -23,8 +35,48 @@ const WHITE: u32 = 0xFFFF_FFFF;
 const BLACK: u32 = 0xFF00_0000;
 
 /// Walks the display file and paints `main`. Missing files stay black.
-#[derive(Debug, Default)]
-pub struct Video;
+///
+/// A scanline pulse asserts INT for one tick so a `HALT` in the display file wakes.
+#[derive(Clone, Default)]
+pub struct Video {
+    line: Rc<RefCell<Line>>,
+}
+
+impl Video {
+    /// Idle line counter. The interrupt line is low.
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl Device for Video {
+    fn read(&mut self, _address: u16) -> u8 {
+        0
+    }
+
+    fn write(&mut self, _address: u16, _value: u8) {}
+
+    fn tick(&mut self, cycles: u32) {
+        let mut line = self.line.borrow_mut();
+        line.asserted = false;
+        line.elapsed = line.elapsed.saturating_add(cycles);
+        if line.elapsed >= CYCLES_PER_SCANLINE {
+            line.elapsed %= CYCLES_PER_SCANLINE;
+            line.asserted = true;
+        }
+    }
+
+    fn reset(&mut self) {
+        *self.line.borrow_mut() = Line {
+            elapsed: 0,
+            asserted: false,
+        };
+    }
+
+    fn irq(&self) -> bool {
+        self.line.borrow().asserted
+    }
+}
 
 impl VideoDraw for Video {
     fn refresh(&mut self, bus: &SharedBus, screen: &mut Framebuffer) {
@@ -84,7 +136,7 @@ mod tests {
 
     fn shown(file: &[u8]) -> Machine<Box<dyn Cpu>> {
         let mut built = machine();
-        built.set_video(Video);
+        built.set_video(Video::new());
         let mut screens = ScreenRegistry::new();
         built.request_screen(&mut screens, Some("main"), 256, 192);
         let bus = built.bus();
@@ -117,7 +169,7 @@ mod tests {
     #[test]
     fn a_missing_display_file_is_a_black_frame() {
         let mut built = machine();
-        built.set_video(Video);
+        built.set_video(Video::new());
         let mut screens = ScreenRegistry::new();
         built.request_screen(&mut screens, Some("main"), 256, 192);
         built.screen().unwrap().borrow_mut().set_pixel(0, 0, WHITE);
@@ -151,5 +203,20 @@ mod tests {
         assert_eq!(pixel(&built, 8, 0), BLACK);
         assert_eq!(pixel(&built, 15, 0), BLACK);
         assert_eq!(pixel(&built, 0, 7), BLACK);
+    }
+
+    #[test]
+    fn a_scanline_asserts_int_for_one_tick() {
+        use super::CYCLES_PER_SCANLINE;
+        use crate::Cpu;
+
+        let mut built = machine();
+        assert!(!built.cpu().int_line());
+        built.tick(CYCLES_PER_SCANLINE - 1);
+        assert!(!built.cpu().int_line());
+        built.tick(1);
+        assert!(built.cpu().int_line());
+        built.tick(1);
+        assert!(!built.cpu().int_line());
     }
 }

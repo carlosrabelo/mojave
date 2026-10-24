@@ -147,6 +147,17 @@ impl PageTable {
         }
     }
 
+    pub(crate) fn fetch(&self, bus: &mut Bus, address: u16) -> u8 {
+        let page = usize::from(address >> 10);
+        let offset = usize::from(address & 0x03FF);
+        let pointer = self.read[page];
+        if pointer.is_null() {
+            bus.fetch(address)
+        } else {
+            unsafe { *pointer.add(offset) }
+        }
+    }
+
     pub(crate) fn write(&self, bus: &mut Bus, address: u16, value: u8) {
         let page = usize::from(address >> 10);
         let offset = usize::from(address & 0x03FF);

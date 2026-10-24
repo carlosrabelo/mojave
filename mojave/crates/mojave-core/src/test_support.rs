@@ -10,6 +10,10 @@ impl Device for Box<dyn Device> {
         (**self).read(address)
     }
 
+    fn fetch(&mut self, address: u16) -> u8 {
+        (**self).fetch(address)
+    }
+
     fn write(&mut self, address: u16, value: u8) {
         (**self).write(address, value)
     }

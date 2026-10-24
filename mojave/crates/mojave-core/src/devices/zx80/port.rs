@@ -62,16 +62,16 @@ mod tests {
     use super::PortFe;
 
     #[test]
-    fn in_with_a8_low_and_z_held_clears_bit_3() {
+    fn in_with_a8_low_and_z_held_clears_bit_1() {
         let keys = KeyMatrix::new();
         let mut port = PortFe::new(keys.clone(), Cassette::new());
         let mut bus = Bus::new();
         bus.attach_port(0x00FE, 0x00FF, true, port.clone()).unwrap();
         assert_eq!(bus.read_port(0xFEFE), 0xFF);
         assert_eq!(bus.read_port(0x00FE), 0xFF);
-        keys.set_down(0, 3, true);
-        assert_eq!(bus.read_port(0xFEFE), 0xF7);
-        assert_eq!(bus.read_port(0xFEFE) & 0x1F, 0x17);
+        keys.set_down(0, 1, true);
+        assert_eq!(bus.read_port(0xFEFE), 0xFD);
+        assert_eq!(bus.read_port(0xFEFE) & 0x1F, 0x1D);
         assert_eq!(bus.read_port(0xFFFE), 0xFF);
         assert_eq!(bus.read_port(0x00FF), 0xFF);
         Device::reset(&mut port);
