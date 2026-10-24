@@ -62,6 +62,13 @@ fn zx80_naming_zx81_is_a_violation() {
 }
 
 #[test]
+fn zx81_naming_zx80_is_a_violation() {
+    let (ok, text) = run(&[fixture("zx81_names_zx80/machines/zx81/lib.rs")]);
+    assert!(!ok, "{text}");
+    assert!(text.contains("ISOLATION VIOLATION"), "{text}");
+}
+
+#[test]
 fn an_empty_tree_exits_clean() {
     let dir = std::env::temp_dir().join(format!("mojave-isolation-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

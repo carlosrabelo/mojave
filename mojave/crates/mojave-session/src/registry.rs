@@ -57,6 +57,7 @@ impl Registry {
             crate::presets::trs80m1l2(),
             crate::presets::trs80m3(),
             crate::presets::zx80(),
+            crate::presets::zx81(),
         ])
     }
 
@@ -126,6 +127,7 @@ mod tests {
         assert!(registry.lookup("trs80m1l2").is_some());
         assert!(registry.lookup("trs80m3").is_some());
         assert!(registry.lookup("zx80").is_some());
+        assert!(registry.lookup("zx81").is_some());
     }
 
     #[test]

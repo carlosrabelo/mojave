@@ -7,6 +7,7 @@ mod trs80m1l2;
 mod trs80m3;
 mod z80;
 mod zx80;
+mod zx81;
 
 pub(crate) use m6502::contract as m6502;
 pub(crate) use m6507::contract as m6507;
@@ -15,3 +16,4 @@ pub(crate) use trs80m1l2::contract as trs80m1l2;
 pub(crate) use trs80m3::contract as trs80m3;
 pub(crate) use z80::contract as z80;
 pub(crate) use zx80::contract as zx80;
+pub(crate) use zx81::contract as zx81;
