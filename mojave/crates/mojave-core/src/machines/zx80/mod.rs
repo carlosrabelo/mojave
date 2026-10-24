@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::devices::zx80::Video;
 use crate::{Cpu, Device, Machine, Memory, Z80};
 
 /// Shared 1 KiB so the `0xC000` mirror writes the same cells as `0x4000`.
@@ -46,6 +47,7 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
         .attach_device(0x4000, 0x4400, ram.clone())
         .expect("ram");
     machine.attach_device(0xC000, 0xC400, ram).expect("mirror");
+    machine.set_video(Video);
     machine
 }
 

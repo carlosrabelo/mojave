@@ -58,4 +58,16 @@ mod tests {
         assert_eq!(preset.guest_cpu_clock_hz, 3_250_000);
         assert_eq!(preset.machine().guest_cpu_clock_hz(), 3_250_000);
     }
+
+    #[test]
+    fn zx80_spends_65000_cycles_in_a_50_hz_frame() {
+        use mojave_core::devices::zx80::{CYCLES_PER_FRAME, FRAME_HZ};
+
+        use crate::Clock;
+
+        let preset = Registry::builtin().lookup("zx80").copied().unwrap();
+        let clock = Clock::new(preset.guest_cpu_clock_hz);
+        assert_eq!(FRAME_HZ, 50);
+        assert_eq!(clock.cycles_per_frame(FRAME_HZ), CYCLES_PER_FRAME);
+    }
 }
