@@ -37,6 +37,10 @@ impl Device for Box<dyn Device> {
     fn irq(&self) -> bool {
         (**self).irq()
     }
+
+    fn nmi(&self) -> bool {
+        (**self).nmi()
+    }
 }
 
 /// Install `bytes` at `offset`, using [`Memory::load`].

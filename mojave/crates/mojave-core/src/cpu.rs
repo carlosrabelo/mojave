@@ -57,6 +57,14 @@ pub trait Cpu {
     fn int_line(&self) -> bool {
         false
     }
+
+    /// Level of the NMI line. The default changes nothing.
+    fn set_nmi(&mut self, _active: bool) {}
+
+    /// True while the NMI line is asserted. The default is false.
+    fn nmi_line(&self) -> bool {
+        false
+    }
 }
 
 impl Cpu for Box<dyn Cpu> {
@@ -94,6 +102,14 @@ impl Cpu for Box<dyn Cpu> {
 
     fn int_line(&self) -> bool {
         (**self).int_line()
+    }
+
+    fn set_nmi(&mut self, active: bool) {
+        (**self).set_nmi(active);
+    }
+
+    fn nmi_line(&self) -> bool {
+        (**self).nmi_line()
     }
 }
 

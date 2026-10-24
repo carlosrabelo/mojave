@@ -403,6 +403,14 @@ impl Cpu for Z80 {
         self.int_line
     }
 
+    fn set_nmi(&mut self, active: bool) {
+        Z80::set_nmi(self, active);
+    }
+
+    fn nmi_line(&self) -> bool {
+        self.nmi_line
+    }
+
     fn update_page_table(&mut self) {
         let Some(bus) = self.bus.clone() else {
             self.pages = crate::cpu::PageTable::new();

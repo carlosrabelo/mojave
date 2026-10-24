@@ -6,7 +6,7 @@ use std::rc::Rc;
 use crate::{Device, PortDevice};
 
 const RTC_MASK: u8 = 0x04;
-const NMI_IDLE: u8 = 0xFF;
+const NMI_INTRQ: u8 = 0x80;
 const RTC_PERIOD: u64 = 2_027_520 / 30;
 
 struct Latch {
@@ -15,6 +15,7 @@ struct Latch {
     nmi_enable: u8,
     control: u8,
     rtc_cycles: u64,
+    index: bool,
 }
 
 /// Low-byte decode of `0xE0`–`0xEF`. Mask bit 2 enables the 30 Hz RTC.
@@ -33,6 +34,7 @@ impl Ports {
                 nmi_enable: 0,
                 control: 0,
                 rtc_cycles: 0,
+                index: false,
             })),
         }
     }
@@ -56,6 +58,11 @@ impl Ports {
     pub fn rtc_enabled(&self) -> bool {
         self.latch.borrow().irq_mask & RTC_MASK != 0
     }
+
+    /// Assert or release the disk-index pulse. INTRQ is active low on a status read.
+    pub fn set_index(&self, asserted: bool) {
+        self.latch.borrow_mut().index = asserted;
+    }
 }
 
 impl Default for Ports {
@@ -69,7 +76,13 @@ impl PortDevice for Ports {
         let mut latch = self.latch.borrow_mut();
         match address {
             0x00..=0x03 => latch.irq_status,
-            0x04..=0x07 => NMI_IDLE,
+            0x04..=0x07 => {
+                if latch.index {
+                    !NMI_INTRQ
+                } else {
+                    0xFF
+                }
+            }
             0x0C => {
                 latch.irq_status &= !RTC_MASK;
                 0xFF
@@ -108,6 +121,7 @@ impl Device for Ports {
             nmi_enable: 0,
             control: 0,
             rtc_cycles: 0,
+            index: false,
         };
     }
 
@@ -126,6 +140,11 @@ impl Device for Ports {
 
     fn irq(&self) -> bool {
         self.latch.borrow().irq_status & RTC_MASK != 0
+    }
+
+    fn nmi(&self) -> bool {
+        let latch = self.latch.borrow();
+        latch.index && latch.nmi_enable & NMI_INTRQ != 0
     }
 }
 

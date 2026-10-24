@@ -204,7 +204,7 @@ impl<C: Cpu> Machine<C> {
 
     /// Run one instruction, then tick every owned device with that cycle count.
     pub fn step(&mut self) -> u32 {
-        self.apply_irq();
+        self.apply_lines();
         let cycles = self.cpu.step();
         self.tick(cycles);
         cycles
@@ -215,7 +215,7 @@ impl<C: Cpu> Machine<C> {
         for device in &self.devices {
             device.borrow_mut().tick(cycles);
         }
-        self.apply_irq();
+        self.apply_lines();
     }
 
     /// Reset the CPU, then each owned device, in the order they were added.
@@ -224,12 +224,14 @@ impl<C: Cpu> Machine<C> {
         for device in &self.devices {
             device.borrow_mut().reset();
         }
-        self.apply_irq();
+        self.apply_lines();
     }
 
-    fn apply_irq(&mut self) {
+    fn apply_lines(&mut self) {
         let irq = self.devices.iter().any(|device| device.borrow().irq());
+        let nmi = self.devices.iter().any(|device| device.borrow().nmi());
         self.cpu.set_int(irq);
+        self.cpu.set_nmi(nmi);
     }
 }
 

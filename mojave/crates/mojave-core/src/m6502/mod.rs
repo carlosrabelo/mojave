@@ -345,6 +345,14 @@ impl Cpu for M6502 {
         self.irq
     }
 
+    fn set_nmi(&mut self, active: bool) {
+        M6502::set_nmi(self, active);
+    }
+
+    fn nmi_line(&self) -> bool {
+        self.nmi
+    }
+
     fn update_page_table(&mut self) {
         let Some(bus) = self.bus.clone() else {
             self.pages = crate::cpu::PageTable::new();

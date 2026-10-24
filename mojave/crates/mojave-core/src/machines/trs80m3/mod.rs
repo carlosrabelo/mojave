@@ -1,6 +1,6 @@
 //! TRS-80 Model III. 14 KiB of ROM with a latch window, video RAM, and 48 KiB of RAM.
 
-use crate::devices::trs80m3::{KeyMatrix, Ports, Rom, Video};
+use crate::devices::trs80m3::{Floppy, KeyMatrix, Ports, Rom, Video};
 use crate::{Cpu, Machine, Memory, Z80};
 
 /// Model III machine. ROM ignores guest writes. RAM covers `0x4000` through the end.
@@ -27,12 +27,19 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
         .attach_device(0x4000, 0, Memory::new(0xC000, false))
         .expect("ram");
     let ports = Ports::new();
+    let floppy = Floppy::new(ports.clone());
     machine
         .bus()
         .borrow_mut()
         .attach_port(0x00E0, 0x00F0, true, ports.clone())
         .expect("ports");
+    machine
+        .bus()
+        .borrow_mut()
+        .attach_port(0x00F0, 0x00F5, true, floppy.clone())
+        .expect("floppy");
     machine.add_owned_device(ports);
+    machine.add_owned_device(floppy);
     machine
 }
 
@@ -159,5 +166,19 @@ mod tests {
         built.bus().borrow_mut().write_port(0x00E0, 0);
         built.tick(0);
         assert!(!built.cpu().int_line());
+    }
+
+    #[test]
+    fn floppy_ports_read_ff_and_do_not_change_ram() {
+        let built = machine();
+        let bus = built.bus();
+        bus.borrow_mut().write(0x4000, 0x41);
+        bus.borrow_mut().write_port(0x00F0, 0x55);
+        bus.borrow_mut().write_port(0x00F4, 0x66);
+        assert_eq!(bus.borrow_mut().read_port(0x00F0), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x00F4), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x01F0), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x00F5), 0xFF);
+        assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
     }
 }

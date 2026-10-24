@@ -33,6 +33,11 @@ pub trait Device {
     fn irq(&self) -> bool {
         false
     }
+
+    /// True while this device is asserting the NMI line.
+    fn nmi(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

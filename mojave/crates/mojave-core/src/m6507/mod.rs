@@ -75,6 +75,14 @@ impl Cpu for M6507 {
         self.irq
     }
 
+    fn set_nmi(&mut self, active: bool) {
+        M6507::set_nmi(self, active);
+    }
+
+    fn nmi_line(&self) -> bool {
+        self.nmi
+    }
+
     fn update_page_table(&mut self) {
         self.core.update_page_table();
     }
