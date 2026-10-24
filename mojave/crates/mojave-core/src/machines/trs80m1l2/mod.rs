@@ -14,9 +14,11 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x37E8, 0x37E9, Printer::new())
         .expect("printer");
+    let keys = KeyMatrix::new();
     machine
-        .attach_device(0x3800, 0x3C00, KeyMatrix::new())
+        .attach_device(0x3800, 0x3C00, keys.clone())
         .expect("keyboard");
+    machine.set_keyboard(keys);
     machine
         .attach_device(0x3C00, 0x4000, Memory::new(0x400, false))
         .expect("vram");
@@ -94,5 +96,16 @@ mod tests {
         assert_eq!(bus.borrow_mut().read_port(0x00FF), 0x80);
         bus.borrow_mut().write_port(0x01FF, 0x00);
         assert_eq!(bus.borrow_mut().read_port(0x00FF), 0x80);
+    }
+
+    #[test]
+    fn a_host_a_sets_bit_1_at_3801() {
+        use crate::HostKey;
+
+        let mut built = machine();
+        built.key_down(HostKey::A.id());
+        assert_eq!(built.bus().borrow_mut().read(0x3801), 0x02);
+        built.key_up(HostKey::A.id());
+        assert_eq!(built.bus().borrow_mut().read(0x3801), 0);
     }
 }
