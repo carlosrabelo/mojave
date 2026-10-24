@@ -1,7 +1,11 @@
 //! TRS-80 Model I Level II. 12 KiB of ROM, video RAM, and 16 KiB of RAM.
 
+mod expansion;
+
 use crate::devices::trs80m1::{KeyMatrix, PortFf, Printer, Video};
 use crate::{Cpu, Machine, Memory, Z80};
+
+use expansion::ExpansionPorts;
 
 /// Level II machine. ROM ignores guest writes. Base RAM covers `0x4000`–`0x8000`.
 /// Expansion RAM covers `0x8000`–`0x10000`.
@@ -37,6 +41,11 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
         .attach_port(0x00FF, 0x0100, false, port.clone())
         .expect("port");
     machine.add_owned_device(port);
+    machine
+        .bus()
+        .borrow_mut()
+        .attach_port(0x00E8, 0x00F0, true, ExpansionPorts::new())
+        .expect("expansion ports");
     machine
 }
 
@@ -130,5 +139,19 @@ mod tests {
         built.typed_char('a');
         assert_eq!(built.bus().borrow_mut().read(0x3880), 0);
         assert_eq!(built.bus().borrow_mut().read(0x3801), 0x02);
+    }
+
+    #[test]
+    fn expansion_ports_read_ff_and_do_not_change_ram() {
+        let built = machine();
+        let bus = built.bus();
+        bus.borrow_mut().write(0x4000, 0x41);
+        bus.borrow_mut().write_port(0x00E8, 0x55);
+        assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
+        assert_eq!(bus.borrow_mut().read_port(0x00E8), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x00EF), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x01E8), 0xFF);
+        bus.borrow_mut().write_port(0x00F0, 0x22);
+        assert_eq!(bus.borrow_mut().read_port(0x00F0), 0xFF);
     }
 }

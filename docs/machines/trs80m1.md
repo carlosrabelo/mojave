@@ -29,6 +29,8 @@ Load alias `rom` is `0x0000`–`0x1000`. Alias `ram` is `0x4000`–`0x5000`. The
 
 Load alias `rom` is `0x0000`–`0x3000`. Alias `ram` is `0x4000`–`0x8000`. The default load address is `rom`.
 
+Ports `0xE8`–`0xF0` (exclusive end) decode on the low byte. Reads return `0xFF`. Writes are stored and have no other effect.
+
 ## Video
 
 64 columns by 16 rows. The framebuffer is 384×192. Each cell is 6×12 pixels. The preset requests screen `main` at that size. Each frame the video device redraws VRAM into that framebuffer.
