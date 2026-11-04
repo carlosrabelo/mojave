@@ -1,4 +1,4 @@
-//! Host-layout typing. A character becomes a ZX-80 legend chord.
+//! Host-layout typing. A character becomes a Sinclair legend chord.
 
 /// Row bits for `ch`. SHIFT is A8 bit 0. A character with no legend is `None`.
 pub fn rows_for(ch: char) -> Option<[u8; 8]> {
@@ -11,7 +11,8 @@ pub fn rows_for(ch: char) -> Option<[u8; 8]> {
     Some(rows)
 }
 
-/// ZX-80 legend. `"` is SHIFT and Y. A lowercase letter leaves SHIFT up.
+/// Shared letter and digit chords. `"` is SHIFT and Y. `\n` is NEWLINE (A14 bit 0).
+/// A lowercase letter leaves SHIFT up.
 fn legend(ch: char) -> Option<(u8, u8, bool)> {
     if ch.is_ascii_alphabetic() {
         let (row, bit) = letter(ch.to_ascii_uppercase());
