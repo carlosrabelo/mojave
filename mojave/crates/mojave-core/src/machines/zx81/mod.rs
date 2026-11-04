@@ -3,7 +3,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::devices::zx81::{CLOCK_HZ, FRAME_HZ, Video};
+use crate::devices::sinclair::KeyMatrix;
+use crate::devices::zx81::{CLOCK_HZ, FRAME_HZ, Port, Video};
 use crate::{Cpu, Device, Machine, Memory, Z80};
 
 /// Shared 1 KiB so the `0xC000` mirror writes the same cells as `0x4000`.
@@ -80,11 +81,14 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     let video = Video::new();
     machine.set_video(video.clone());
     machine.add_owned_device(video.clone());
+    let keys = KeyMatrix::new();
+    let port = Port::new(keys, video);
     machine
         .bus()
         .borrow_mut()
-        .attach_port(0x00FD, 0x00FF, true, video)
+        .attach_port(0x00FD, 0x00FF, true, port.clone())
         .expect("ula ports");
+    machine.add_owned_device(port);
     machine
 }
 
@@ -131,6 +135,8 @@ mod tests {
         bus.borrow_mut().write(0xC400, 0x99);
         assert_eq!(bus.borrow_mut().read(0x4400), 0xFF);
         assert_eq!(bus.borrow_mut().read(0x8000), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0xFEFE), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x00FE), 0xFF);
     }
 
     #[test]

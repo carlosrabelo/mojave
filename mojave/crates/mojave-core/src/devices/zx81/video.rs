@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::framebuffer::Framebuffer;
-use crate::{Device, PortDevice, SharedBus, Video as VideoDraw};
+use crate::{Device, SharedBus, Video as VideoDraw};
 
 use super::display::{Item, walk};
 use super::glyph::bitmap;
@@ -46,6 +46,11 @@ impl Video {
         Self::default()
     }
 
+    /// Enable (SLOW) or disable (FAST) the NMI generator. The port data byte is ignored.
+    pub fn set_generator(&self, on: bool) {
+        self.state.borrow_mut().generator = on;
+    }
+
     fn generator_on(&self) -> bool {
         self.state.borrow().generator
     }
@@ -60,21 +65,6 @@ impl Device for Video {
 
     fn reset(&mut self) {
         *self.state.borrow_mut() = State { generator: false };
-    }
-}
-
-impl PortDevice for Video {
-    fn read_port(&mut self, _address: u16) -> u8 {
-        0xFF
-    }
-
-    fn write_port(&mut self, address: u16, _value: u8) {
-        // Attached as `0xFD..0xFF`: offset 0 is `0xFD`, offset 1 is `0xFE`.
-        match address {
-            0 => self.state.borrow_mut().generator = false,
-            1 => self.state.borrow_mut().generator = true,
-            _ => {}
-        }
     }
 }
 
