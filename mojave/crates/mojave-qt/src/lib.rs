@@ -813,4 +813,39 @@ mod tests {
         assert_eq!(shell.widget_pixel(3, 1), 0xFFFF_FFFF);
         assert_eq!(shell.widget_pixel(0, 0), 0xFF00_0000);
     }
+
+    fn zx81_with_glyph_29() -> Machine<Box<dyn Cpu>> {
+        let machine = mojave_core::machines::zx81::machine();
+        let bus = machine.bus();
+        {
+            let mut bus = bus.borrow_mut();
+            bus.load(0x1EE8, &[0x00, 0x10, 0, 0, 0, 0, 0, 0]);
+            bus.write(0x400C, 0x10);
+            bus.write(0x400D, 0x40);
+            bus.load(0x4010, &[0x76, 29, 0x76]);
+            bus.write_port(0x00FE, 0x00);
+        }
+        machine
+    }
+
+    #[test]
+    fn the_zx81_frame_is_256_by_192_and_paints_a_glyph() {
+        let _window = one_window();
+        let contract = Contract {
+            id: "fixture",
+            guest_cpu_clock_hz: 0,
+            default_load: 0,
+            rom: None,
+            ram: None,
+            factory: zx81_with_glyph_29,
+        };
+        let mut shell = open_offscreen(Registry::new(vec![contract]));
+        assert!(!shell.is_null());
+        shell.pin_mut().present();
+        assert!(shell.pin_mut().select_machine("fixture"));
+        assert_eq!((shell.widget_width(), shell.widget_height()), (256, 192));
+        shell.pin_mut().tick();
+        assert_eq!(shell.widget_pixel(3, 1), 0xFFFF_FFFF);
+        assert_eq!(shell.widget_pixel(0, 0), 0xFF00_0000);
+    }
 }

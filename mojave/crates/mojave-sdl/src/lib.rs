@@ -254,4 +254,45 @@ mod tests {
         assert_eq!(shown.pixel_3_1, 0xFFFF_FFFF);
         assert_eq!(shown.first_pixel, 0xFF00_0000);
     }
+
+    fn zx81_with_glyph_29() -> Machine<Box<dyn Cpu>> {
+        let machine = mojave_core::machines::zx81::machine();
+        let bus = machine.bus();
+        {
+            let mut bus = bus.borrow_mut();
+            bus.load(0x1EE8, &[0x00, 0x10, 0, 0, 0, 0, 0, 0]);
+            bus.write(0x400C, 0x10);
+            bus.write(0x400D, 0x40);
+            bus.load(0x4010, &[0x76, 29, 0x76]);
+            bus.write_port(0x00FE, 0x00);
+        }
+        machine
+    }
+
+    #[test]
+    fn the_zx81_frame_is_256_by_192_and_paints_a_glyph() {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let contract = Contract {
+            id: "zx81-frame",
+            guest_cpu_clock_hz: 0,
+            default_load: 0,
+            rom: None::<AddressRange>,
+            ram: None,
+            factory: zx81_with_glyph_29,
+        };
+        let (status, shown) = run_session(
+            ["--machine", "zx81-frame", "--scale", "1"],
+            &Registry::new(vec![contract]),
+            Limit::Frames(1),
+            Some("dummy"),
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(status, 0, "{}", String::from_utf8_lossy(&stderr));
+        let shown = shown.expect("zx81 frame");
+        assert_eq!((shown.client_width, shown.client_height), (256, 192));
+        assert_eq!(shown.pixel_3_1, 0xFFFF_FFFF);
+        assert_eq!(shown.first_pixel, 0xFF00_0000);
+    }
 }
