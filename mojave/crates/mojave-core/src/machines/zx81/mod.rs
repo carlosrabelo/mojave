@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::devices::zx81::{CLOCK_HZ, FRAME_HZ, Video};
 use crate::{Cpu, Device, Machine, Memory, Z80};
 
 /// Shared 1 KiB so the `0xC000` mirror writes the same cells as `0x4000`.
@@ -36,7 +37,8 @@ impl Device for Ram {
 /// ZX-81 machine. ROM ignores guest writes. RAM is 1 KiB at `0x4000`, mirrored at `0xC000`.
 pub fn machine() -> Machine<Box<dyn Cpu>> {
     let mut machine = Machine::new(Box::new(Z80::new()) as Box<dyn Cpu>);
-    machine.set_guest_cpu_clock_hz(3_250_000);
+    machine.set_guest_cpu_clock_hz(CLOCK_HZ);
+    machine.set_frame_hz(FRAME_HZ);
     machine.set_screen_size(256, 192);
     machine
         .attach_device(0x0000, 0x2000, Memory::new(0x2000, true))
@@ -46,6 +48,14 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
         .attach_device(0x4000, 0x4400, ram.clone())
         .expect("ram");
     machine.attach_device(0xC000, 0xC400, ram).expect("mirror");
+    let video = Video::new();
+    machine.set_video(video.clone());
+    machine.add_owned_device(video.clone());
+    machine
+        .bus()
+        .borrow_mut()
+        .attach_port(0x00FD, 0x00FF, true, video)
+        .expect("ula ports");
     machine
 }
 
@@ -59,6 +69,7 @@ mod tests {
         assert!(built.screen().is_none());
         assert!(built.tty().is_none());
         assert_eq!(built.screen_size(), Some((256, 192)));
+        assert_eq!(built.frame_hz(), 50);
         assert_eq!(built.guest_cpu_clock_hz(), 3_250_000);
         let bus = built.bus();
         bus.borrow_mut().load(0x0000, &[0xC3]);
