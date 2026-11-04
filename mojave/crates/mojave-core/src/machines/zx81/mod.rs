@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::devices::sinclair::KeyMatrix;
+use crate::devices::sinclair::{Cassette, KeyMatrix};
 use crate::devices::zx81::{CLOCK_HZ, FRAME_HZ, Port, Video};
 use crate::{Cpu, Device, Machine, Memory, Z80};
 
@@ -82,7 +82,7 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine.set_video(video.clone());
     machine.add_owned_device(video.clone());
     let keys = KeyMatrix::new();
-    let port = Port::new(keys, video);
+    let port = Port::new(keys, Cassette::new(), video);
     machine
         .bus()
         .borrow_mut()
