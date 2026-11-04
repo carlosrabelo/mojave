@@ -29,12 +29,14 @@ const BLACK: u32 = 0xFF00_0000;
 struct State {
     /// NMI generator latch. Off is FAST; on is SLOW.
     generator: bool,
+    elapsed: u32,
+    asserted: bool,
 }
 
 /// Frame walk into `main`. FAST fills black; SLOW walks the display file.
 ///
 /// A write whose low port byte is `0xFE` enables the generator. `0xFD` disables it.
-/// The data byte is ignored.
+/// The data byte is ignored. While SLOW, one NMI fires per frame (border portion).
 #[derive(Clone, Default)]
 pub struct Video {
     state: Rc<RefCell<State>>,
@@ -48,7 +50,12 @@ impl Video {
 
     /// Enable (SLOW) or disable (FAST) the NMI generator. The port data byte is ignored.
     pub fn set_generator(&self, on: bool) {
-        self.state.borrow_mut().generator = on;
+        let mut state = self.state.borrow_mut();
+        state.generator = on;
+        if !on {
+            state.elapsed = 0;
+            state.asserted = false;
+        }
     }
 
     fn generator_on(&self) -> bool {
@@ -63,8 +70,25 @@ impl Device for Video {
 
     fn write(&mut self, _address: u16, _value: u8) {}
 
+    fn tick(&mut self, cycles: u32) {
+        let mut state = self.state.borrow_mut();
+        state.asserted = false;
+        if !state.generator {
+            return;
+        }
+        state.elapsed = state.elapsed.saturating_add(cycles);
+        if state.elapsed >= CYCLES_PER_FRAME {
+            state.elapsed %= CYCLES_PER_FRAME;
+            state.asserted = true;
+        }
+    }
+
     fn reset(&mut self) {
-        *self.state.borrow_mut() = State { generator: false };
+        *self.state.borrow_mut() = State::default();
+    }
+
+    fn nmi(&self) -> bool {
+        self.state.borrow().asserted
     }
 }
 
@@ -252,5 +276,32 @@ mod tests {
         built.screen().unwrap().borrow_mut().set_pixel(7, 0, WHITE);
         built.refresh();
         assert_eq!(pixel(&built, 7, 0), BLACK);
+    }
+
+    #[test]
+    fn slow_asserts_nmi_once_per_frame_and_fast_does_not() {
+        use crate::Cpu;
+
+        let mut built = machine();
+        assert_eq!(built.guest_cpu_clock_hz(), CLOCK_HZ);
+        assert!(!built.cpu().nmi_line());
+        built.tick(CYCLES_PER_FRAME);
+        assert!(!built.cpu().nmi_line());
+
+        enable_slow(&built);
+        built.tick(CYCLES_PER_FRAME - 1);
+        assert!(!built.cpu().nmi_line());
+        built.tick(1);
+        assert!(built.cpu().nmi_line());
+        built.tick(1);
+        assert!(!built.cpu().nmi_line());
+
+        built.bus().borrow_mut().write_port(0x00FD, 0x00);
+        built.tick(CYCLES_PER_FRAME);
+        assert!(!built.cpu().nmi_line());
+
+        built.bus().borrow_mut().write_port(0xFEFE, 0x80);
+        built.tick(CYCLES_PER_FRAME);
+        assert!(built.cpu().nmi_line());
     }
 }
