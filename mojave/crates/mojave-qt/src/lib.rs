@@ -625,6 +625,17 @@ mod tests {
     }
 
     #[test]
+    fn a_zx81_z_clears_bit_1_on_port_fe() {
+        let mut host = Host::open(Registry::builtin());
+        assert!(host.start_machine("zx81"));
+        host.key_down(super::host_key_from_qt(0x5A));
+        let bus = host.machine.as_ref().unwrap().bus();
+        assert_eq!(bus.borrow_mut().read_port(0xFEFE), 0xFD);
+        host.key_up(super::host_key_from_qt(0x5A));
+        assert_eq!(bus.borrow_mut().read_port(0xFEFE), 0xFF);
+    }
+
+    #[test]
     fn f12_and_the_machine_menu_reset_without_a_key_edge() {
         let _window = one_window();
         EDGES.with(|edges| edges.borrow_mut().clear());
