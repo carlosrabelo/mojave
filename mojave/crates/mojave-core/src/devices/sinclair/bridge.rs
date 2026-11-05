@@ -315,8 +315,8 @@ fn place_spectrum(key: HostKey, shift: bool) -> &'static [(u8, u8)] {
         HostKey::N => &[(7, 3)],
         HostKey::B => &[(7, 4)],
         // Host punctuation → SYMBOL SHIFT chords (Spectrum legends).
-        HostKey::Period => &[SS, (7, 2)],  // .
-        HostKey::Comma => &[SS, (7, 3)],   // ,
+        HostKey::Period => &[SS, (7, 2)], // .
+        HostKey::Comma => &[SS, (7, 3)],  // ,
         HostKey::Slash => {
             if shift {
                 &[SS, (0, 3)] // ?

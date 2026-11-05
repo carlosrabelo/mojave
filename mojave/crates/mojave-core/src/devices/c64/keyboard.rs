@@ -189,7 +189,8 @@ fn cells(key: HostKey, shift: bool) -> &'static [(u8, u8)] {
 
 impl Keyboard for Bridge {
     fn key_down(&mut self, key: u16) {
-        if HostKey::from_id(key).is_none_or(|k| cells(k, false).is_empty() && cells(k, true).is_empty())
+        if HostKey::from_id(key)
+            .is_none_or(|k| cells(k, false).is_empty() && cells(k, true).is_empty())
         {
             return;
         }
@@ -198,7 +199,8 @@ impl Keyboard for Bridge {
     }
 
     fn key_up(&mut self, key: u16) {
-        if HostKey::from_id(key).is_none_or(|k| cells(k, false).is_empty() && cells(k, true).is_empty())
+        if HostKey::from_id(key)
+            .is_none_or(|k| cells(k, false).is_empty() && cells(k, true).is_empty())
         {
             return;
         }
