@@ -1,13 +1,13 @@
 //! Sinclair ZX Spectrum. 16 KiB of ROM, 48 KiB of RAM, and a ULA display.
 
-use crate::devices::sinclair::{Bridge, KeyMatrix};
+use crate::devices::sinclair::{Bridge, Cassette, KeyMatrix};
 use crate::devices::zxspectrum::{CLOCK_HZ, FRAME_HZ, PortFe, Ula, Video};
 use crate::{Cpu, Machine, Memory, Z80};
 
 /// Spectrum machine. ROM ignores guest writes. RAM covers `0x4000` through the end.
 ///
 /// The ULA paints bitmap and attributes into a 352×296 frame. Port `0xFE` reads
-/// the Sinclair matrix and stores the border colour. Cassette attaches later.
+/// the Sinclair matrix and EAR, and stores the border colour and MIC.
 pub fn machine() -> Machine<Box<dyn Cpu>> {
     let mut machine = Machine::new(Box::new(Z80::new()) as Box<dyn Cpu>);
     machine.set_guest_cpu_clock_hz(CLOCK_HZ);
@@ -25,7 +25,9 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine.add_owned_device(video);
     let keys = KeyMatrix::new();
     machine.set_keyboard(Bridge::zxspectrum(keys.clone()));
-    let port = PortFe::new(keys, ula);
+    let tape = Cassette::new();
+    machine.set_cassette(tape.clone());
+    let port = PortFe::new(keys, tape, ula);
     machine
         .bus()
         .borrow_mut()
@@ -114,5 +116,35 @@ mod tests {
         assert_eq!(built.bus().borrow_mut().read_port(0xDFFE), 0xFF);
         assert_eq!(built.bus().borrow_mut().read_port(0xFDFE), 0xFF);
         assert!(!built.accepts_text_char('"'));
+    }
+
+    #[test]
+    fn play_feeds_ear_bits_through_port_fe_bit_6() {
+        let image = {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(b"MJCS");
+            bytes.push(1);
+            bytes.extend_from_slice(&[0, 0, 0]);
+            bytes.extend_from_slice(&4u32.to_le_bytes());
+            bytes.extend_from_slice(&1u32.to_le_bytes());
+            bytes.push(0b1010_0000);
+            bytes
+        };
+        let mut built = machine();
+        built.set_guest_cpu_clock_hz(1);
+        let tape = built.cassette().unwrap();
+        tape.set_guest_cpu_clock_hz(1);
+        tape.load_image(&image).unwrap();
+        tape.play().unwrap();
+        let bus = built.bus();
+        assert_eq!(bus.borrow_mut().read_port(0xFEFE) & 0x40, 0x40);
+        built.tick(1);
+        assert_eq!(bus.borrow_mut().read_port(0xFEFE) & 0x40, 0x40);
+        built.tick(1);
+        assert_eq!(bus.borrow_mut().read_port(0xFEFE) & 0x40, 0);
+        built.tick(1);
+        assert_eq!(bus.borrow_mut().read_port(0xFEFE) & 0x40, 0x40);
+        tape.eject();
+        assert_eq!(bus.borrow_mut().read_port(0xFEFE) & 0x40, 0x40);
     }
 }
