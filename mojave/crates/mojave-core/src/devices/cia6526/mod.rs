@@ -1,11 +1,10 @@
-//! MOS 6526 CIA. Ports, timers, and IRQ for this task.
+//! MOS 6526 CIA. Ports, timers, TOD, and IRQ.
 
 use crate::Device;
 
 const REG_MASK: u16 = 0x0F;
 const ICR_TA: u8 = 0x01;
 const ICR_TB: u8 = 0x02;
-#[allow(dead_code)] // TOD alarm in the next task.
 const ICR_ALRM: u8 = 0x04;
 const ICR_SP: u8 = 0x10;
 const ICR_IR: u8 = 0x80;
@@ -17,6 +16,23 @@ const CRA_LOAD: u8 = 0x10;
 const CRA_INMODE: u8 = 0x20;
 const CRB_INMODE_MASK: u8 = 0x60;
 const CRB_ALARM: u8 = 0x80;
+
+/// Increment a BCD value. Returns `(next, carry)` when wrapping past `max_bcd`.
+fn bcd_inc(value: u8, max_bcd: u8) -> (u8, bool) {
+    let mut lo = value & 0x0F;
+    let mut hi = (value >> 4) & 0x0F;
+    lo = lo.wrapping_add(1);
+    if lo > 9 {
+        lo = 0;
+        hi = hi.wrapping_add(1);
+    }
+    let next = (hi << 4) | lo;
+    if next > max_bcd {
+        (0, true)
+    } else {
+        (next, false)
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Timer {
@@ -111,9 +127,43 @@ impl Cia6526 {
         }
     }
 
-    /// Advance the TOD clock by one tick. Implemented for the TOD task.
+    /// Whether control A bit 7 selects the 50 Hz TOD rate for the machine.
+    pub fn tod_50hz(&self) -> bool {
+        self.cra & 0x80 != 0
+    }
+
+    /// Advance the TOD clock by one tick. No-op while halted after an hours write.
     pub fn pulse_tod(&mut self) {
-        let _ = self;
+        if self.tod_stopped {
+            return;
+        }
+        let (tenths, carry) = bcd_inc(self.tod[0] & 0x0F, 0x09);
+        self.tod[0] = tenths;
+        if !carry {
+            self.check_alarm();
+            return;
+        }
+        let (seconds, carry) = bcd_inc(self.tod[1], 0x59);
+        self.tod[1] = seconds;
+        if !carry {
+            self.check_alarm();
+            return;
+        }
+        let (minutes, carry) = bcd_inc(self.tod[2], 0x59);
+        self.tod[2] = minutes;
+        if !carry {
+            self.check_alarm();
+            return;
+        }
+        let (hours, _) = bcd_inc(self.tod[3] & 0x3F, 0x23);
+        self.tod[3] = (self.tod[3] & 0x80) | hours;
+        self.check_alarm();
+    }
+
+    fn check_alarm(&mut self) {
+        if self.tod == self.alarm {
+            self.raise(ICR_ALRM);
+        }
     }
 
     fn port_read(latch: u8, ddr: u8, input: u8) -> u8 {
@@ -276,17 +326,16 @@ impl Device for Cia6526 {
             0x6 => Self::read_timer_low(&mut self.timer_b),
             0x7 => Self::read_timer_high(&mut self.timer_b),
             0x8..=0xB => {
+                let index = usize::from(address & REG_MASK) - 0x8;
                 let tod = self.tod_latched.unwrap_or(self.tod);
-                if usize::from(address & REG_MASK) == 0x8 {
+                if index == 3 {
+                    // Hours read freezes the TOD registers for a consistent snapshot.
                     self.tod_latched = Some(self.tod);
-                }
-                if usize::from(address & REG_MASK) == 0xB {
-                    let hours = tod[3];
+                } else if index == 0 {
+                    // Tenths read releases the snapshot.
                     self.tod_latched = None;
-                    hours
-                } else {
-                    tod[usize::from(address & REG_MASK) - 0x8]
                 }
+                tod[index]
             }
             0xC => self.sdr,
             0xD => {
@@ -323,19 +372,16 @@ impl Device for Cia6526 {
                 let index = usize::from(address & REG_MASK) - 0x8;
                 if self.crb & CRB_ALARM != 0 {
                     self.alarm[index] = value;
+                    self.check_alarm();
                 } else {
-                    if index == 0xB - 0x8 {
-                        self.tod_stopped = false;
-                    } else if index == 0 {
-                        // Writing tenths can unstall; hours write stops TOD until tenths written.
-                    }
+                    self.tod[index] = value;
+                    // Hours write halts TOD until tenths are written.
                     if index == 3 {
                         self.tod_stopped = true;
-                    }
-                    self.tod[index] = value;
-                    if index == 0 {
+                    } else if index == 0 {
                         self.tod_stopped = false;
                     }
+                    self.check_alarm();
                 }
             }
             0xC => {
@@ -459,5 +505,50 @@ mod tests {
         let high = cia.read(0x5);
         assert_eq!(low, 0xFF);
         assert_eq!(high, 0x01);
+    }
+
+    #[test]
+    fn pulse_tod_advances_bcd_and_alarm_sets_bit_2() {
+        let mut cia = Cia6526::new();
+        cia.write(0xF, 0x80); // alarm writes
+        cia.write(0x8, 0x01);
+        cia.write(0x9, 0x00);
+        cia.write(0xA, 0x00);
+        cia.write(0xB, 0x00);
+        cia.write(0xF, 0x00);
+        cia.write(0xD, 0x84); // mask alarm
+        assert!(!cia.irq());
+        cia.pulse_tod();
+        assert_eq!(cia.read(0x8), 0x01);
+        assert!(cia.irq());
+        let icr = cia.read(0xD);
+        assert_eq!(icr & 0x84, 0x84);
+        assert!(!cia.irq());
+    }
+
+    #[test]
+    fn pulse_tod_carries_tenths_into_seconds() {
+        let mut cia = Cia6526::new();
+        cia.write(0x8, 0x09);
+        cia.write(0x9, 0x59);
+        cia.write(0xA, 0x00);
+        cia.write(0xB, 0x00);
+        // hours write halted the clock; writing tenths restarts it
+        cia.write(0x8, 0x09);
+        cia.pulse_tod();
+        assert_eq!(cia.read(0x8), 0x00);
+        assert_eq!(cia.read(0x9), 0x00);
+        assert_eq!(cia.read(0xA), 0x01);
+    }
+
+    #[test]
+    fn hours_write_halts_tod_until_tenths() {
+        let mut cia = Cia6526::new();
+        cia.write(0xB, 0x01);
+        cia.pulse_tod();
+        assert_eq!(cia.read(0x8), 0x00);
+        cia.write(0x8, 0x00);
+        cia.pulse_tod();
+        assert_eq!(cia.read(0x8), 0x01);
     }
 }
