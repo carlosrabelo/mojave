@@ -303,4 +303,46 @@ mod tests {
         assert_eq!(shown.pixel_3_1, 0xFFFF_FFFF);
         assert_eq!(shown.first_pixel, 0xFF00_0000);
     }
+
+    fn zxspectrum_with_solid_cell() -> Machine<Box<dyn Cpu>> {
+        let machine = mojave_core::machines::zxspectrum::machine();
+        let bus = machine.bus();
+        {
+            let mut bus = bus.borrow_mut();
+            for y in 0..8u16 {
+                let addr = 0x4000 + ((y & 0x07) << 8);
+                bus.write(addr, 0xFF);
+            }
+            bus.write(0x5800, 0x47);
+        }
+        machine
+    }
+
+    #[test]
+    fn the_zxspectrum_frame_is_352_by_296_and_paints_a_cell() {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let contract = Contract {
+            id: "zxspectrum-frame",
+            guest_cpu_clock_hz: 0,
+            default_load: 0,
+            rom: None::<AddressRange>,
+            ram: None,
+            cartridge: None,
+            factory: zxspectrum_with_solid_cell,
+        };
+        let (status, shown) = run_session(
+            ["--machine", "zxspectrum-frame", "--scale", "1"],
+            &Registry::new(vec![contract]),
+            Limit::Frames(1),
+            Some("dummy"),
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(status, 0, "{}", String::from_utf8_lossy(&stderr));
+        let shown = shown.expect("zxspectrum frame");
+        assert_eq!((shown.client_width, shown.client_height), (352, 296));
+        assert_eq!(shown.pixel_48_48, 0xFFFF_FFFF);
+        assert_eq!(shown.first_pixel, 0xFF00_0000);
+    }
 }

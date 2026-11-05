@@ -935,4 +935,40 @@ mod tests {
         assert_eq!(shell.widget_pixel(3, 1), 0xFFFF_FFFF);
         assert_eq!(shell.widget_pixel(0, 0), 0xFF00_0000);
     }
+
+    fn zxspectrum_with_solid_cell() -> Machine<Box<dyn Cpu>> {
+        let machine = mojave_core::machines::zxspectrum::machine();
+        let bus = machine.bus();
+        {
+            let mut bus = bus.borrow_mut();
+            for y in 0..8u16 {
+                let addr = 0x4000 + ((y & 0x07) << 8);
+                bus.write(addr, 0xFF);
+            }
+            bus.write(0x5800, 0x47);
+        }
+        machine
+    }
+
+    #[test]
+    fn the_zxspectrum_frame_is_352_by_296_and_paints_a_cell() {
+        let _window = one_window();
+        let contract = Contract {
+            id: "fixture",
+            guest_cpu_clock_hz: 0,
+            default_load: 0,
+            rom: None,
+            ram: None,
+            cartridge: None,
+            factory: zxspectrum_with_solid_cell,
+        };
+        let mut shell = open_offscreen(Registry::new(vec![contract]));
+        assert!(!shell.is_null());
+        shell.pin_mut().present();
+        assert!(shell.pin_mut().select_machine("fixture"));
+        assert_eq!((shell.widget_width(), shell.widget_height()), (352, 296));
+        shell.pin_mut().tick();
+        assert_eq!(shell.widget_pixel(48, 48), 0xFFFF_FFFF);
+        assert_eq!(shell.widget_pixel(0, 0), 0xFF00_0000);
+    }
 }

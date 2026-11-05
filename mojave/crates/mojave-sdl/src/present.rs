@@ -29,6 +29,8 @@ pub(crate) struct Shown {
     pub pixel_1_0: u32,
     /// Client pixel at column 3, row 1. At scale 1 this is the framebuffer pixel.
     pub pixel_3_1: u32,
+    /// Client pixel at column 48, row 48. Spectrum paper origin at scale 1.
+    pub pixel_48_48: u32,
 }
 
 pub(crate) fn show(
@@ -142,6 +144,7 @@ pub(crate) fn show(
                 first_pixel: read_pixel(&canvas, 0, 0)?,
                 pixel_1_0: read_pixel(&canvas, 1, 0)?,
                 pixel_3_1: read_pixel(&canvas, 3, 1)?,
+                pixel_48_48: read_pixel(&canvas, 48, 48)?,
             });
             first = false;
         }
