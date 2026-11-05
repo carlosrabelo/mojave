@@ -3,6 +3,7 @@
 //! This crate performs no host I/O.
 
 pub mod bus;
+pub mod cartridge;
 pub mod cassette;
 pub mod cpu;
 pub mod device;
@@ -24,6 +25,7 @@ pub mod z80;
 pub mod test_support;
 
 pub use bus::{Bus, Overlap};
+pub use cartridge::{Cartridge, CartridgeMap};
 pub use cassette::Cassette;
 pub use cpu::{Cpu, Register, SharedBus};
 pub use device::Device;

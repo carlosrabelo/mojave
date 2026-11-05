@@ -19,6 +19,7 @@ pub(crate) fn contract() -> Contract {
             start: 0x4000,
             end_exclusive: 0x4400,
         }),
+        cartridge: None,
         factory: zx80::machine,
     }
 }

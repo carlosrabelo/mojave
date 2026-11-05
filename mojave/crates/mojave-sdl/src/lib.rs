@@ -86,6 +86,7 @@ mod tests {
             default_load: 0,
             rom: None::<AddressRange>,
             ram: None,
+            cartridge: None,
             factory,
         };
         let registry = Registry::new(vec![contract]);
@@ -128,6 +129,7 @@ mod tests {
             default_load: 0,
             rom: None::<AddressRange>,
             ram: None,
+            cartridge: None,
             factory: level_i_with_a,
         };
         let (status, shown) = run_session(
@@ -167,6 +169,7 @@ mod tests {
             default_load: 0,
             rom: None::<AddressRange>,
             ram: None,
+            cartridge: None,
             factory: level_ii_with_a,
         };
         let (status, shown) = run_session(
@@ -200,6 +203,7 @@ mod tests {
             default_load: 0,
             rom: None::<AddressRange>,
             ram: None,
+            cartridge: None,
             factory: model_iii_with_a,
         };
         let (status, shown) = run_session(
@@ -240,6 +244,7 @@ mod tests {
             default_load: 0,
             rom: None::<AddressRange>,
             ram: None,
+            cartridge: None,
             factory: zx80_with_glyph_29,
         };
         let (status, shown) = run_session(
@@ -281,6 +286,7 @@ mod tests {
             default_load: 0,
             rom: None::<AddressRange>,
             ram: None,
+            cartridge: None,
             factory: zx81_with_glyph_29,
         };
         let (status, shown) = run_session(

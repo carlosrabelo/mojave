@@ -18,6 +18,7 @@ pub(crate) fn contract() -> Contract {
             start: 0x4000,
             end_exclusive: 0x5000,
         }),
+        cartridge: None,
         factory: trs80m1l1::machine,
     }
 }

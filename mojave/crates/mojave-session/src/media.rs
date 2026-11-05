@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use mojave_core::devices::trs80m3::IMAGE_LEN;
-use mojave_core::{Cassette, Diskette};
+use mojave_core::{Cartridge, Cassette, Diskette};
 
 /// Kind of removable slot a preset may own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +100,11 @@ const DISKETTE: SlotDesc = SlotDesc {
     kind: SlotKind::Diskette,
 };
 
+const CARTRIDGE: SlotDesc = SlotDesc {
+    name: "cartridge",
+    kind: SlotKind::Cartridge,
+};
+
 /// Slots the preset named `id` owns.
 pub fn slots_for(id: &str) -> &'static [SlotDesc] {
     match id {
@@ -107,6 +112,11 @@ pub fn slots_for(id: &str) -> &'static [SlotDesc] {
         "trs80m3" => &[CASSETTE, DISKETTE],
         _ => &[],
     }
+}
+
+/// Cartridge slot descriptor used by machines that name one.
+pub const fn cartridge_slot() -> SlotDesc {
+    CARTRIDGE
 }
 
 struct BoundSlot {
@@ -120,6 +130,7 @@ pub struct Media {
     slots: Vec<BoundSlot>,
     cassette: Option<Cassette>,
     diskette: Option<Diskette>,
+    cartridge: Option<Cartridge>,
 }
 
 impl Media {
@@ -129,13 +140,19 @@ impl Media {
             slots: Vec::new(),
             cassette: None,
             diskette: None,
+            cartridge: None,
         }
     }
 
     /// Slots for the preset id in `contract_id`.
     pub fn for_preset(contract_id: &str) -> Self {
+        Self::with_slots(slots_for(contract_id))
+    }
+
+    /// Media owning exactly `slots`. Used by machines that add a cartridge later.
+    pub fn with_slots(slots: &[SlotDesc]) -> Self {
         Self {
-            slots: slots_for(contract_id)
+            slots: slots
                 .iter()
                 .copied()
                 .map(|desc| BoundSlot {
@@ -146,6 +163,7 @@ impl Media {
                 .collect(),
             cassette: None,
             diskette: None,
+            cartridge: None,
         }
     }
 
@@ -157,6 +175,11 @@ impl Media {
     /// Bind the machine's diskette image. Attach and eject drive it.
     pub fn set_diskette(&mut self, disk: Diskette) {
         self.diskette = Some(disk);
+    }
+
+    /// Bind the machine's cartridge image. Attach and eject map it.
+    pub fn set_cartridge(&mut self, cart: Cartridge) {
+        self.cartridge = Some(cart);
     }
 
     /// Bound image bytes for `slot`, when present.
@@ -274,6 +297,11 @@ impl MediaApi for Media {
         {
             disk.attach(bytes.clone());
         }
+        if kind == SlotKind::Cartridge
+            && let Some(cart) = &self.cartridge
+        {
+            cart.attach(bytes.clone());
+        }
         let bound = self.slot_mut(slot)?;
         bound.path = Some(path.to_path_buf());
         bound.bytes = Some(bytes);
@@ -291,6 +319,11 @@ impl MediaApi for Media {
             && let Some(disk) = &self.diskette
         {
             disk.eject();
+        }
+        if kind == SlotKind::Cartridge
+            && let Some(cart) = &self.cartridge
+        {
+            cart.eject();
         }
         let bound = self.slot_mut(slot)?;
         bound.path = None;
@@ -390,7 +423,7 @@ fn validate_ines(bytes: &[u8]) -> Result<(), MediaError> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{IMAGE_LEN, Media, MediaApi, MediaError, SlotKind, slots_for};
+    use super::{IMAGE_LEN, Media, MediaApi, MediaError, SlotKind, cartridge_slot, slots_for};
 
     struct TempFile(PathBuf);
 
@@ -496,6 +529,65 @@ mod tests {
         assert_eq!(media.bytes("diskette").unwrap().len(), IMAGE_LEN);
         media.eject("diskette").unwrap();
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_cartridge_attach_maps_at_the_contract_address_and_eject_floats() {
+        use mojave_core::{Cartridge, CartridgeMap, Cpu, Machine, Z80};
+
+        use crate::{AddressRange, Contract};
+
+        let path =
+            std::env::temp_dir().join(format!("mojave-media-cart-{}.rom", std::process::id()));
+        std::fs::write(&path, [0xC3, 0x00, 0x80]).unwrap();
+
+        let cart = Cartridge::new();
+        let map = CartridgeMap::new(cart.clone());
+        let mut machine = Machine::new(Box::new(Z80::new()) as Box<dyn Cpu>);
+        machine
+            .attach_device(0x8000, 0x8004, map)
+            .expect("cartridge window");
+        machine.set_cartridge(cart);
+
+        let contract = Contract {
+            id: "cart-fixture",
+            guest_cpu_clock_hz: 1,
+            default_load: 0x8000,
+            rom: None,
+            ram: None,
+            cartridge: Some(AddressRange {
+                start: 0x8000,
+                end_exclusive: 0x8004,
+            }),
+            factory: || panic!("unused"),
+        };
+        assert_eq!(
+            contract.load_alias("cartridge"),
+            Some(AddressRange {
+                start: 0x8000,
+                end_exclusive: 0x8004,
+            })
+        );
+
+        let mut media = Media::with_slots(&[cartridge_slot()]);
+        media.set_cartridge(machine.cartridge().unwrap());
+        media.attach("cartridge", &path).unwrap();
+        let bus = machine.bus();
+        assert_eq!(bus.borrow_mut().read(0x8000), 0xC3);
+        media.eject("cartridge").unwrap();
+        assert_eq!(bus.borrow_mut().read(0x8000), 0xFF);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn builtin_presets_reject_a_cartridge_slot() {
+        for id in ["z80", "trs80m3", "zx80", "zx81"] {
+            let mut media = Media::for_preset(id);
+            let err = media
+                .attach("cartridge", PathBuf::from("x.rom").as_path())
+                .unwrap_err();
+            assert_eq!(err.to_string(), "unknown media slot 'cartridge'");
+        }
     }
 
     #[test]

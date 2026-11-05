@@ -351,6 +351,7 @@ mod tests {
                 end_exclusive: 0x2000,
             }),
             ram: None,
+            cartridge: None,
             factory: unused_factory,
         };
         let dir = std::env::temp_dir();

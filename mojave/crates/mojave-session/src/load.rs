@@ -290,6 +290,7 @@ mod tests {
                 start: 0x4000,
                 end_exclusive: 0x5000,
             }),
+            cartridge: None,
             factory: unused_factory,
         };
         let rom_image = TempFile::new("rom-image", &[0x11, 0x22]);

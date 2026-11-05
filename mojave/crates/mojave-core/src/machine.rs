@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::{
-    Bus, Cassette, Cpu, Device, Diskette, HostKey, Keyboard, Overlap, ScreenRegistry, SharedBus,
-    SharedFramebuffer, Tty, Video,
+    Bus, Cartridge, Cassette, Cpu, Device, Diskette, HostKey, Keyboard, Overlap, ScreenRegistry,
+    SharedBus, SharedFramebuffer, Tty, Video,
 };
 
 /// Composite machine. `guest_cpu_clock_hz` defaults to `0`.
@@ -25,6 +25,7 @@ pub struct Machine<C: Cpu> {
     tty: Option<Tty>,
     cassette: Option<Cassette>,
     diskette: Option<Diskette>,
+    cartridge: Option<Cartridge>,
 }
 
 /// Bus mapping that forwards to the device the machine owns.
@@ -74,6 +75,7 @@ impl<C: Cpu> Machine<C> {
             tty: None,
             cassette: None,
             diskette: None,
+            cartridge: None,
         }
     }
 
@@ -193,6 +195,16 @@ impl<C: Cpu> Machine<C> {
     /// The diskette image installed by the preset, when it has one.
     pub fn diskette(&self) -> Option<Diskette> {
         self.diskette.clone()
+    }
+
+    /// Remember the cartridge image the session attaches.
+    pub fn set_cartridge(&mut self, cart: Cartridge) {
+        self.cartridge = Some(cart);
+    }
+
+    /// The cartridge image installed by the preset, when it has one.
+    pub fn cartridge(&self) -> Option<Cartridge> {
+        self.cartridge.clone()
     }
 
     /// Interrupt the guest. A TTY machine gets a break on the line. A keyboard

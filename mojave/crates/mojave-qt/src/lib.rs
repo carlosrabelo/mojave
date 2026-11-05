@@ -235,6 +235,9 @@ impl Host {
         if let Some(disk) = machine.diskette() {
             self.media.set_diskette(disk);
         }
+        if let Some(cart) = machine.cartridge() {
+            self.media.set_cartridge(cart);
+        }
         self.machine = Some(machine);
     }
 
@@ -597,6 +600,7 @@ mod tests {
             default_load: 0,
             rom: None,
             ram: None,
+            cartridge: None,
             factory,
         };
         let mut shell = open_offscreen(Registry::new(vec![contract]));
@@ -711,6 +715,7 @@ mod tests {
             default_load: 0,
             rom: None,
             ram: None,
+            cartridge: None,
             factory,
         };
         let mut shell = open_offscreen(Registry::new(vec![contract]));
@@ -754,6 +759,7 @@ mod tests {
             default_load: 0,
             rom: None,
             ram: None,
+            cartridge: None,
             factory,
         };
         let mut shell = open_offscreen(Registry::new(vec![contract]));
@@ -796,6 +802,7 @@ mod tests {
             default_load: 0,
             rom: None,
             ram: None,
+            cartridge: None,
             factory: level_i_with_a,
         };
         let mut shell = open_offscreen(Registry::new(vec![contract]));
@@ -817,6 +824,7 @@ mod tests {
             default_load: 0,
             rom: None,
             ram: None,
+            cartridge: None,
             factory: level_ii_with_a,
         };
         let mut shell = open_offscreen(Registry::new(vec![contract]));
@@ -844,6 +852,7 @@ mod tests {
             default_load: 0,
             rom: None,
             ram: None,
+            cartridge: None,
             factory: model_iii_with_a,
         };
         let mut shell = open_offscreen(Registry::new(vec![contract]));
@@ -878,6 +887,7 @@ mod tests {
             default_load: 0,
             rom: None,
             ram: None,
+            cartridge: None,
             factory: zx80_with_glyph_29,
         };
         let mut shell = open_offscreen(Registry::new(vec![contract]));
@@ -913,6 +923,7 @@ mod tests {
             default_load: 0,
             rom: None,
             ram: None,
+            cartridge: None,
             factory: zx81_with_glyph_29,
         };
         let mut shell = open_offscreen(Registry::new(vec![contract]));

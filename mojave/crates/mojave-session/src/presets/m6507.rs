@@ -15,6 +15,7 @@ pub(crate) fn contract() -> Contract {
             start: 0x0000,
             end_exclusive: 0x2000,
         }),
+        cartridge: None,
         factory: machine,
     }
 }

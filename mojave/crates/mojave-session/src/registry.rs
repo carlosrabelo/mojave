@@ -9,7 +9,8 @@ pub struct AddressRange {
     pub end_exclusive: u16,
 }
 
-/// One preset: identity, clock, load address, optional `rom` and `ram` ranges, and a machine factory.
+/// One preset: identity, clock, load address, optional `rom`, `ram`, and
+/// cartridge ranges, and a machine factory.
 #[derive(Clone, Copy)]
 pub struct Contract {
     pub id: &'static str,
@@ -17,6 +18,8 @@ pub struct Contract {
     pub default_load: u16,
     pub rom: Option<AddressRange>,
     pub ram: Option<AddressRange>,
+    /// Guest window a cartridge slot maps into, when the preset has one.
+    pub cartridge: Option<AddressRange>,
     pub factory: fn() -> Machine<Box<dyn Cpu>>,
 }
 
@@ -26,11 +29,12 @@ impl Contract {
         (self.factory)()
     }
 
-    /// Address range for the load alias `rom` or `ram`.
+    /// Address range for the load alias `rom`, `ram`, or `cartridge`.
     pub fn load_alias(&self, name: &str) -> Option<AddressRange> {
         match name {
             "rom" => self.rom,
             "ram" => self.ram,
+            "cartridge" => self.cartridge,
             _ => None,
         }
     }
@@ -113,6 +117,7 @@ mod tests {
                 start: 0x4000,
                 end_exclusive: 0x8000,
             }),
+            cartridge: None,
             factory,
         }
     }
@@ -150,7 +155,8 @@ mod tests {
                 end_exclusive: 0x8000,
             })
         );
-        assert!(contract.load_alias("cart").is_none());
+        assert!(contract.load_alias("cartridge").is_none());
+        assert!(contract.cartridge.is_none());
         assert!(contract.machine().cpu().halted());
         assert!(registry.lookup("z80").is_none());
     }
