@@ -2,6 +2,7 @@
 
 pub mod c64;
 pub mod cia6526;
+pub mod ppu;
 pub mod sid;
 pub mod sinclair;
 pub mod trs80m1;
