@@ -3,6 +3,7 @@
 mod c64;
 mod m6502;
 mod m6507;
+mod msx1;
 mod nes;
 mod sms;
 mod trs80m1l1;
@@ -16,6 +17,7 @@ mod zxspectrum;
 pub(crate) use c64::contract as c64;
 pub(crate) use m6502::contract as m6502;
 pub(crate) use m6507::contract as m6507;
+pub(crate) use msx1::contract as msx1;
 pub(crate) use nes::contract as nes;
 pub(crate) use sms::contract as sms;
 pub(crate) use trs80m1l1::contract as trs80m1l1;

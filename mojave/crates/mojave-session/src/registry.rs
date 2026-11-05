@@ -66,6 +66,7 @@ impl Registry {
             crate::presets::c64(),
             crate::presets::nes(),
             crate::presets::sms(),
+            crate::presets::msx1(),
         ])
     }
 

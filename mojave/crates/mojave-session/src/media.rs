@@ -115,6 +115,7 @@ pub fn slots_for(id: &str) -> &'static [SlotDesc] {
         "trs80m1l1" | "trs80m1l2" | "zx80" | "zx81" | "zxspectrum" => &[CASSETTE],
         "trs80m3" | "c64" => &[CASSETTE, DISKETTE],
         "nes" | "sms" => &[CARTRIDGE],
+        "msx1" => &[CASSETTE, CARTRIDGE],
         _ => &[],
     }
 }
@@ -423,6 +424,12 @@ fn validate_cartridge(
             if preset_id == Some("sms") && bytes.len() != 32_768 && bytes.len() != 49_152 {
                 return Err(MediaError::InvalidImage("rom".into()));
             }
+            if preset_id == Some("msx1") {
+                let ok_len = bytes.len() == 8_192 || bytes.len() == 16_384 || bytes.len() == 32_768;
+                if !ok_len || bytes.len() < 2 || bytes[0] != 0x41 || bytes[1] != 0x42 {
+                    return Err(MediaError::InvalidImage("rom".into()));
+                }
+            }
             Ok(())
         }
         ext => Err(MediaError::UnsupportedContainer(ext.into())),
@@ -506,6 +513,9 @@ mod tests {
         assert_eq!(slots_for("nes")[0].name, "cartridge");
         assert_eq!(slots_for("nes")[0].kind, SlotKind::Cartridge);
         assert_eq!(slots_for("sms"), slots_for("nes"));
+        assert_eq!(slots_for("msx1").len(), 2);
+        assert_eq!(slots_for("msx1")[0].name, "cassette");
+        assert_eq!(slots_for("msx1")[1].name, "cartridge");
     }
 
     #[test]

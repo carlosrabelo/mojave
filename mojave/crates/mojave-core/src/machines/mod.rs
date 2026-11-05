@@ -1,6 +1,7 @@
 //! Preset machines. Each folder is one registry id.
 
 pub mod c64;
+pub mod msx1;
 pub mod nes;
 pub mod sms;
 pub mod trs80m1l1;

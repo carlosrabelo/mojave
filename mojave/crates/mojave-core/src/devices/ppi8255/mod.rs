@@ -90,6 +90,16 @@ impl Ppi8255 {
         self.mode
     }
 
+    /// Output latch for port `0` (A), `1` (B), or `2` (C).
+    pub fn latch(&self, port: usize) -> u8 {
+        self.latch.get(port).copied().unwrap_or(0)
+    }
+
+    /// True when port A is configured as an input.
+    pub fn port_a_is_input(&self) -> bool {
+        self.port_a_input()
+    }
+
     fn port_a_input(&self) -> bool {
         self.mode & 0x10 != 0
     }
