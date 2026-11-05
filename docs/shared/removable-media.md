@@ -10,7 +10,7 @@ The session opens the path. SDL and Qt call the same session functions and pass 
 
 A name matches one slot on that machine. A machine with no slots rejects every name. A machine that has no cartridge slot rejects a cartridge attach for that reason: the slot is absent.
 
-These presets own these slots. A later machine adds its own slots in its machine document. No preset here has a cartridge slot.
+These presets own these slots. A later machine adds its own slots in its machine document.
 
 | Preset | Slot | Kind |
 | --- | --- | --- |
@@ -26,6 +26,7 @@ These presets own these slots. A later machine adds its own slots in its machine
 | `zxspectrum` | `cassette` | `cassette` |
 | `c64` | `cassette` | `cassette` |
 | `c64` | `diskette` | `diskette` |
+| `nes` | `cartridge` | `cartridge` |
 
 A cartridge slot, on a machine that has one, maps the attached image at the address that machine's contract names (`Contract.cartridge`). Attach binds the bytes into that window. Eject clears the window so reads float the way an empty bus already does. That map is the slot's behavior. It is still not a write into guest RAM.
 

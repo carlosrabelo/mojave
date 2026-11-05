@@ -111,12 +111,21 @@ pub struct M6502 {
     nmi_pending: bool,
     halted: bool,
     address_mask: u16,
+    /// When false, `SED` leaves `D` clear and ADC/SBC stay binary (NES).
+    decimal_enabled: bool,
 }
 
 impl M6502 {
     /// Registers at zero. `P` bit 5 is already 1. The reset vector is unread.
     pub fn new() -> Self {
         Self::with_address_mask(0xFFFF)
+    }
+
+    /// Same as [`Self::new`], with decimal mode forced off.
+    pub fn without_decimal_mode() -> Self {
+        let mut cpu = Self::new();
+        cpu.decimal_enabled = false;
+        cpu
     }
 
     /// Same register file, with bus addresses masked by `address_mask`.
@@ -136,7 +145,12 @@ impl M6502 {
             nmi_pending: false,
             halted: false,
             address_mask,
+            decimal_enabled: true,
         }
+    }
+
+    pub(crate) fn decimal_enabled(&self) -> bool {
+        self.decimal_enabled
     }
 
     /// Level of the external IRQ line. Spec `005` is what acts on it.

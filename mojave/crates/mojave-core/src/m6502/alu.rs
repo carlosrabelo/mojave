@@ -56,14 +56,15 @@ pub(super) fn alu(cpu: &mut M6502) -> u32 {
 pub(super) fn add_operand(cpu: &mut M6502, value: u8, subtract: bool) {
     let original = cpu.a;
     let carry = cpu.p & FLAG_C;
+    let decimal = cpu.decimal_enabled() && (cpu.p & FLAG_D) != 0;
     if subtract {
         binary_add(cpu, !value);
-        if (cpu.p & FLAG_D) != 0 {
+        if decimal {
             cpu.a = decimal_sbc(original, value, carry);
         }
         return;
     }
-    if (cpu.p & FLAG_D) != 0 {
+    if decimal {
         decimal_adc(cpu, value);
         return;
     }

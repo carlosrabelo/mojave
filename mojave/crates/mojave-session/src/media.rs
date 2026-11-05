@@ -48,6 +48,8 @@ pub enum MediaError {
     InvalidImage(String),
     /// A cassette control could not run.
     Cassette(&'static str),
+    /// The iNES mapper number is not implemented.
+    UnsupportedMapper,
 }
 
 impl std::fmt::Display for MediaError {
@@ -62,6 +64,7 @@ impl std::fmt::Display for MediaError {
             }
             Self::InvalidImage(container) => write!(f, "invalid {container} image"),
             Self::Cassette(message) => write!(f, "{message}"),
+            Self::UnsupportedMapper => write!(f, "unsupported mapper"),
         }
     }
 }
@@ -73,7 +76,8 @@ impl std::error::Error for MediaError {
             Self::UnknownSlot(_)
             | Self::UnsupportedContainer(_)
             | Self::InvalidImage(_)
-            | Self::Cassette(_) => None,
+            | Self::Cassette(_)
+            | Self::UnsupportedMapper => None,
         }
     }
 }
@@ -110,6 +114,7 @@ pub fn slots_for(id: &str) -> &'static [SlotDesc] {
     match id {
         "trs80m1l1" | "trs80m1l2" | "zx80" | "zx81" | "zxspectrum" => &[CASSETTE],
         "trs80m3" | "c64" => &[CASSETTE, DISKETTE],
+        "nes" => &[CARTRIDGE],
         _ => &[],
     }
 }
@@ -411,6 +416,19 @@ fn validate_ines(bytes: &[u8]) -> Result<(), MediaError> {
     if bytes.len() < 16 || &bytes[0..4] != b"NES\x1a" {
         return Err(MediaError::InvalidImage("nes".into()));
     }
+    let mapper = (bytes[7] & 0xF0) | (bytes[6] >> 4);
+    if mapper != 0 {
+        return Err(MediaError::UnsupportedMapper);
+    }
+    if bytes[4] != 1 && bytes[4] != 2 {
+        return Err(MediaError::InvalidImage("nes".into()));
+    }
+    if bytes[5] > 1 {
+        return Err(MediaError::InvalidImage("nes".into()));
+    }
+    if bytes[6] & 0x0C != 0 {
+        return Err(MediaError::InvalidImage("nes".into()));
+    }
     let prg = usize::from(bytes[4]).saturating_mul(16_384);
     let chr = usize::from(bytes[5]).saturating_mul(8_192);
     if bytes.len() < 16 + prg + chr {
@@ -467,6 +485,25 @@ mod tests {
         assert_eq!(slots_for("trs80m3").len(), 2);
         assert_eq!(slots_for("trs80m3")[1].name, "diskette");
         assert_eq!(slots_for("c64"), slots_for("trs80m3"));
+        assert_eq!(slots_for("nes").len(), 1);
+        assert_eq!(slots_for("nes")[0].name, "cartridge");
+        assert_eq!(slots_for("nes")[0].kind, SlotKind::Cartridge);
+    }
+
+    #[test]
+    fn a_non_zero_ines_mapper_is_rejected() {
+        let mut bytes = vec![0; 16 + 16_384];
+        bytes[0..4].copy_from_slice(b"NES\x1a");
+        bytes[4] = 1;
+        bytes[5] = 0;
+        bytes[6] = 0x10; // mapper 1
+        let path =
+            std::env::temp_dir().join(format!("mojave-media-mapper-{}.nes", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let mut media = Media::for_preset("nes");
+        let err = media.attach("cartridge", &path).unwrap_err();
+        assert_eq!(err.to_string(), "unsupported mapper");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

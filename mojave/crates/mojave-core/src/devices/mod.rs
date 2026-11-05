@@ -3,6 +3,7 @@
 pub mod apu;
 pub mod c64;
 pub mod cia6526;
+pub mod nes;
 pub mod ppu;
 pub mod sid;
 pub mod sinclair;

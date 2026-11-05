@@ -228,7 +228,7 @@ pub(super) fn flag(cpu: &mut M6502) -> u32 {
         0x78 => cpu.p |= FLAG_I,
         0xB8 => cpu.p &= !FLAG_V,
         0xD8 => cpu.p &= !FLAG_D,
-        0xF8 => cpu.p |= FLAG_D,
+        0xF8 if cpu.decimal_enabled() => cpu.p |= FLAG_D,
         _ => {}
     }
     2
