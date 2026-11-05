@@ -35,6 +35,7 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
         .attach_device(0x8000, 0, Memory::new(0x8000, false))
         .expect("expansion");
     let port = PortFf::new();
+    machine.set_cassette(port.tape());
     machine
         .bus()
         .borrow_mut()

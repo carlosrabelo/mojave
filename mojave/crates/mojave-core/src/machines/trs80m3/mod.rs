@@ -1,6 +1,6 @@
 //! TRS-80 Model III. 14 KiB of ROM with a latch window, video RAM, and 48 KiB of RAM.
 
-use crate::devices::trs80m3::{Floppy, KeyMatrix, Ports, Rom, Video};
+use crate::devices::trs80m3::{CassettePort, Floppy, KeyMatrix, Ports, Rom, Video};
 use crate::{Cpu, Machine, Memory, Z80};
 
 /// Model III machine. ROM ignores guest writes. RAM covers `0x4000` through the end.
@@ -41,6 +41,14 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
         .expect("floppy");
     machine.add_owned_device(ports);
     machine.add_owned_device(floppy);
+    let cassette = CassettePort::new();
+    machine.set_cassette(cassette.tape());
+    machine
+        .bus()
+        .borrow_mut()
+        .attach_port(0x00FF, 0x0100, false, cassette.clone())
+        .expect("cassette");
+    machine.add_owned_device(cassette);
     machine
 }
 

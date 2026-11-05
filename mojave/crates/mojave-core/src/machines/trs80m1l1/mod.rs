@@ -27,6 +27,7 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
         .attach_device(0x4000, 0x5000, Memory::new(0x1000, false))
         .expect("ram");
     let port = PortFf::new();
+    machine.set_cassette(port.tape());
     machine
         .bus()
         .borrow_mut()

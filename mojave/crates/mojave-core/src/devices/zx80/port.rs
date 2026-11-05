@@ -52,6 +52,10 @@ impl Device for PortFe {
         self.keys.reset();
         self.tape.reset();
     }
+
+    fn tick(&mut self, cycles: u32) {
+        self.tape.tick(cycles);
+    }
 }
 
 #[cfg(test)]

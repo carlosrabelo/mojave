@@ -84,7 +84,11 @@ pub(crate) fn run_session(
     let mut machine = contract.machine();
     machine.set_guest_cpu_clock_hz(contract.guest_cpu_clock_hz);
     // Bound images for this preset. Transport tasks feed devices from here.
-    let _media = Media::for_preset(contract.id);
+    let mut media = Media::for_preset(contract.id);
+    if let Some(tape) = machine.cassette() {
+        media.set_cassette(tape);
+    }
+    let _media = media;
     let specs: Vec<&str> = options.loads.iter().map(String::as_str).collect();
     let roms = match Roms::from_process() {
         Ok(roms) => roms,

@@ -83,7 +83,9 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine.add_owned_device(video.clone());
     let keys = KeyMatrix::new();
     machine.set_keyboard(Bridge::zx81(keys.clone()));
-    let port = Port::new(keys, Cassette::new(), video);
+    let tape = Cassette::new();
+    machine.set_cassette(tape.clone());
+    let port = Port::new(keys, tape, video);
     machine
         .bus()
         .borrow_mut()

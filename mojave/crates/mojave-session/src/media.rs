@@ -1,9 +1,12 @@
 //! Attach and eject for cassette, diskette, and cartridge slots.
 //!
 //! The session opens the host file. Frontends call these functions and do not
-//! read the path themselves.
+//! read the path themselves. Cassette play, pause, rewind, and record drive the
+//! machine's cassette latch.
 
 use std::path::{Path, PathBuf};
+
+use mojave_core::Cassette;
 
 /// Kind of removable slot a preset may own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +45,8 @@ pub enum MediaError {
     UnsupportedContainer(String),
     /// The bytes are not a valid image for the chosen container.
     InvalidImage(String),
+    /// A cassette control could not run.
+    Cassette(&'static str),
 }
 
 impl std::fmt::Display for MediaError {
@@ -55,6 +60,7 @@ impl std::fmt::Display for MediaError {
                 write!(f, "unsupported media container '{ext}'")
             }
             Self::InvalidImage(container) => write!(f, "invalid {container} image"),
+            Self::Cassette(message) => write!(f, "{message}"),
         }
     }
 }
@@ -63,7 +69,10 @@ impl std::error::Error for MediaError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::File { source, .. } => Some(source),
-            Self::UnknownSlot(_) | Self::UnsupportedContainer(_) | Self::InvalidImage(_) => None,
+            Self::UnknownSlot(_)
+            | Self::UnsupportedContainer(_)
+            | Self::InvalidImage(_)
+            | Self::Cassette(_) => None,
         }
     }
 }
@@ -108,12 +117,16 @@ struct BoundSlot {
 /// Bound images for every slot on one running preset.
 pub struct Media {
     slots: Vec<BoundSlot>,
+    cassette: Option<Cassette>,
 }
 
 impl Media {
     /// Empty media: every attach and eject names an unknown slot.
     pub fn empty() -> Self {
-        Self { slots: Vec::new() }
+        Self {
+            slots: Vec::new(),
+            cassette: None,
+        }
     }
 
     /// Slots for the preset id in `contract_id`.
@@ -128,7 +141,13 @@ impl Media {
                     bytes: None,
                 })
                 .collect(),
+            cassette: None,
         }
+    }
+
+    /// Bind the machine's cassette latch. Attach and the transport controls use it.
+    pub fn set_cassette(&mut self, tape: Cassette) {
+        self.cassette = Some(tape);
     }
 
     /// Bound image bytes for `slot`, when present.
@@ -137,6 +156,70 @@ impl Media {
             .iter()
             .find(|bound| bound.desc.name == slot)
             .and_then(|bound| bound.bytes.as_deref())
+    }
+
+    /// Play the cassette slot.
+    pub fn play(&mut self) -> Result<(), MediaError> {
+        self.require_cassette_slot()?;
+        let tape = self
+            .cassette
+            .as_ref()
+            .ok_or(MediaError::Cassette("cassette slot is empty"))?;
+        if !tape.attached() {
+            return Err(MediaError::Cassette("cassette slot is empty"));
+        }
+        tape.play().map_err(cassette_err)
+    }
+
+    /// Pause the cassette slot. Ends an active recording.
+    pub fn pause(&mut self) -> Result<(), MediaError> {
+        self.require_cassette_slot()?;
+        let tape = self
+            .cassette
+            .as_ref()
+            .ok_or(MediaError::Cassette("cassette slot is empty"))?;
+        if !tape.attached() {
+            return Err(MediaError::Cassette("cassette slot is empty"));
+        }
+        tape.pause().map_err(cassette_err)?;
+        if let Some(bytes) = tape.image_bytes() {
+            let bound = self.slot_mut("cassette")?;
+            bound.bytes = Some(bytes);
+        }
+        Ok(())
+    }
+
+    /// Rewind the cassette slot to the start.
+    pub fn rewind(&mut self) -> Result<(), MediaError> {
+        self.require_cassette_slot()?;
+        let tape = self
+            .cassette
+            .as_ref()
+            .ok_or(MediaError::Cassette("cassette slot is empty"))?;
+        if !tape.attached() {
+            return Err(MediaError::Cassette("cassette slot is empty"));
+        }
+        tape.rewind().map_err(cassette_err)
+    }
+
+    /// Start recording into a new cassette image at `sample_rate_hz`.
+    pub fn record(&mut self, sample_rate_hz: u32) -> Result<(), MediaError> {
+        self.require_cassette_slot()?;
+        let tape = self
+            .cassette
+            .clone()
+            .ok_or(MediaError::Cassette("no cassette on this machine"))?;
+        tape.record(sample_rate_hz).map_err(cassette_err)?;
+        let bytes = tape.image_bytes();
+        let bound = self.slot_mut("cassette")?;
+        bound.path = None;
+        bound.bytes = bytes;
+        Ok(())
+    }
+
+    fn require_cassette_slot(&self) -> Result<(), MediaError> {
+        self.slot("cassette")?;
+        Ok(())
     }
 
     fn slot_mut(&mut self, slot: &str) -> Result<&mut BoundSlot, MediaError> {
@@ -154,6 +237,15 @@ impl Media {
     }
 }
 
+fn cassette_err(message: &str) -> MediaError {
+    MediaError::Cassette(match message {
+        "empty" => "cassette slot is empty",
+        "recording" => "cassette is recording",
+        "rate" => "cassette sample rate must be greater than 0",
+        _ => "cassette transport error",
+    })
+}
+
 impl MediaApi for Media {
     fn attach(&mut self, slot: &str, path: &Path) -> Result<(), MediaError> {
         let kind = self.slot(slot)?.desc.kind;
@@ -162,6 +254,12 @@ impl MediaApi for Media {
             source,
         })?;
         validate(kind, path, &bytes)?;
+        if kind == SlotKind::Cassette
+            && let Some(tape) = &self.cassette
+        {
+            tape.load_image(&bytes)
+                .map_err(|_| MediaError::InvalidImage("cassette".into()))?;
+        }
         let bound = self.slot_mut(slot)?;
         bound.path = Some(path.to_path_buf());
         bound.bytes = Some(bytes);
@@ -169,6 +267,12 @@ impl MediaApi for Media {
     }
 
     fn eject(&mut self, slot: &str) -> Result<(), MediaError> {
+        let kind = self.slot(slot)?.desc.kind;
+        if kind == SlotKind::Cassette
+            && let Some(tape) = &self.cassette
+        {
+            tape.eject();
+        }
         let bound = self.slot_mut(slot)?;
         bound.path = None;
         bound.bytes = None;
@@ -373,5 +477,31 @@ mod tests {
         assert_eq!(media.bytes("diskette").unwrap().len(), 256);
         media.eject("diskette").unwrap();
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn play_pause_rewind_feeds_ear_bits_in_order() {
+        use crate::Registry;
+
+        let image = TempFile::new("bits", &cassette_bytes(4, 1, &[0b1010_0000]));
+        let contract = Registry::builtin().lookup("zx80").copied().unwrap();
+        let mut machine = contract.machine();
+        machine.set_guest_cpu_clock_hz(1);
+        let mut media = Media::for_preset("zx80");
+        media.set_cassette(machine.cassette().unwrap());
+        media.attach("cassette", &image.0).unwrap();
+        assert!(machine.cassette().unwrap().ear());
+        media.play().unwrap();
+        machine.tick(1);
+        assert!(machine.cassette().unwrap().ear());
+        machine.tick(1);
+        assert!(!machine.cassette().unwrap().ear());
+        media.pause().unwrap();
+        machine.tick(5);
+        assert!(!machine.cassette().unwrap().ear());
+        media.rewind().unwrap();
+        assert_eq!(machine.cassette().unwrap().position(), 0);
+        media.eject("cassette").unwrap();
+        assert!(machine.cassette().unwrap().ear());
     }
 }

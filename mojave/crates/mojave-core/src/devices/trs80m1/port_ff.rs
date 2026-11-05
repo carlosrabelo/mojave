@@ -3,9 +3,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::{Device, PortDevice};
+use crate::{Cassette, Device, PortDevice};
 
-const INPUT_BIT: u8 = 0x80;
 const WIDTH_BIT: u8 = 0x08;
 const STORED_MASK: u8 = 0x0F;
 
@@ -13,18 +12,30 @@ struct Latch {
     stored: u8,
 }
 
-/// One port. Low-byte decode stays off. Tape does not move.
+/// One port. Low-byte decode stays off. Cassette EAR comes from the shared tape.
 #[derive(Clone)]
 pub struct PortFf {
     latch: Rc<RefCell<Latch>>,
+    tape: Cassette,
 }
 
 impl PortFf {
     /// Idle latch. A read returns `0xC0`.
     pub fn new() -> Self {
+        Self::with_tape(Cassette::new())
+    }
+
+    /// Idle latch bound to `tape`.
+    pub fn with_tape(tape: Cassette) -> Self {
         Self {
             latch: Rc::new(RefCell::new(Latch { stored: 0 })),
+            tape,
         }
+    }
+
+    /// The cassette latch this port feeds.
+    pub fn tape(&self) -> Cassette {
+        self.tape.clone()
     }
 
     /// Bits 0–3 from the last write. Bits 0–1 are the cassette level, bit 2 the motor, bit 3 the width.
@@ -43,11 +54,13 @@ impl PortDevice for PortFf {
     fn read_port(&mut self, _address: u16) -> u8 {
         let stored = self.latch.borrow().stored;
         let width = u8::from((stored & WIDTH_BIT) == 0) << 6;
-        INPUT_BIT | width
+        let input = u8::from(self.tape.ear()) << 7;
+        input | width
     }
 
     fn write_port(&mut self, _address: u16, value: u8) {
         self.latch.borrow_mut().stored = value & STORED_MASK;
+        self.tape.write(value);
     }
 }
 
@@ -60,6 +73,11 @@ impl Device for PortFf {
 
     fn reset(&mut self) {
         self.latch.borrow_mut().stored = 0;
+        self.tape.reset();
+    }
+
+    fn tick(&mut self, cycles: u32) {
+        self.tape.tick(cycles);
     }
 }
 

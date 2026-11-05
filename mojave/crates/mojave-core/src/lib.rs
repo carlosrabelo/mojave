@@ -3,6 +3,7 @@
 //! This crate performs no host I/O.
 
 pub mod bus;
+pub mod cassette;
 pub mod cpu;
 pub mod device;
 pub mod devices;
@@ -22,6 +23,7 @@ pub mod z80;
 pub mod test_support;
 
 pub use bus::{Bus, Overlap};
+pub use cassette::Cassette;
 pub use cpu::{Cpu, Register, SharedBus};
 pub use device::Device;
 pub use framebuffer::{DirtyRect, Framebuffer};

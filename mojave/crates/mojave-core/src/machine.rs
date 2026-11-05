@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::{
-    Bus, Cpu, Device, HostKey, Keyboard, Overlap, ScreenRegistry, SharedBus, SharedFramebuffer,
-    Tty, Video,
+    Bus, Cassette, Cpu, Device, HostKey, Keyboard, Overlap, ScreenRegistry, SharedBus,
+    SharedFramebuffer, Tty, Video,
 };
 
 /// Composite machine. `guest_cpu_clock_hz` defaults to `0`.
@@ -23,6 +23,7 @@ pub struct Machine<C: Cpu> {
     video: Option<Rc<RefCell<dyn Video>>>,
     keyboard: Option<Rc<RefCell<dyn Keyboard>>>,
     tty: Option<Tty>,
+    cassette: Option<Cassette>,
 }
 
 /// Bus mapping that forwards to the device the machine owns.
@@ -70,6 +71,7 @@ impl<C: Cpu> Machine<C> {
             video: None,
             keyboard: None,
             tty: None,
+            cassette: None,
         }
     }
 
@@ -170,6 +172,17 @@ impl<C: Cpu> Machine<C> {
         self.tty.clone()
     }
 
+    /// Remember the cassette latch the session transport drives.
+    pub fn set_cassette(&mut self, tape: Cassette) {
+        tape.set_guest_cpu_clock_hz(self.guest_cpu_clock_hz);
+        self.cassette = Some(tape);
+    }
+
+    /// The cassette latch installed by the preset, when it has one.
+    pub fn cassette(&self) -> Option<Cassette> {
+        self.cassette.clone()
+    }
+
     /// Interrupt the guest. A TTY machine gets a break on the line. A keyboard
     /// machine holds Escape, which is BREAK on the TRS-80 matrices, until
     /// [`Self::release_break`].
@@ -212,6 +225,9 @@ impl<C: Cpu> Machine<C> {
     /// Store the guest clock. This spec does not sleep.
     pub fn set_guest_cpu_clock_hz(&mut self, hz: u32) {
         self.guest_cpu_clock_hz = hz;
+        if let Some(tape) = &self.cassette {
+            tape.set_guest_cpu_clock_hz(hz);
+        }
     }
 
     /// Frames per second this preset wants. `0` leaves the frontend default.

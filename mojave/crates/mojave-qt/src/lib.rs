@@ -229,6 +229,9 @@ impl Host {
         self.clock = Clock::new(contract.guest_cpu_clock_hz);
         self.clock.reset();
         self.media = Media::for_preset(contract.id);
+        if let Some(tape) = machine.cassette() {
+            self.media.set_cassette(tape);
+        }
         self.machine = Some(machine);
     }
 
