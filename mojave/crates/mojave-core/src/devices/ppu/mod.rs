@@ -1,4 +1,6 @@
-//! NTSC 2C02 PPU. Registers, OAM, palette, VRAM buffer, vblank, and NMI.
+//! NTSC 2C02 PPU. Registers, OAM, palette, VRAM buffer, vblank, NMI, and frame paint.
+
+mod video;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -9,14 +11,14 @@ const REG_MASK: u16 = 0x07;
 const DOTS_PER_CPU: u32 = 3;
 const LINE_DOTS: u32 = 341;
 const FRAME_LINES: u16 = 262;
-const VRAM_LEN: usize = 0x4000;
+pub(crate) const VRAM_LEN: usize = 0x4000;
 const OAM_LEN: usize = 256;
 const PALETTE_LEN: usize = 32;
 
 const CTRL_INC32: u8 = 0x04;
 const CTRL_NMI: u8 = 0x80;
-const STATUS_OVERFLOW: u8 = 0x20;
-const STATUS_SPRITE0: u8 = 0x40;
+pub(crate) const STATUS_OVERFLOW: u8 = 0x20;
+pub(crate) const STATUS_SPRITE0: u8 = 0x40;
 const STATUS_VBLANK: u8 = 0x80;
 
 /// NTSC 2C02. Offsets are masked with `0x07`. Pattern and nametable bytes come
@@ -35,8 +37,7 @@ pub struct Ppu {
     t: u16,
     /// Current VRAM address (loopy v).
     v: u16,
-    /// Fine X scroll (loopy x). Latched; unused until the frame paint task.
-    #[allow(dead_code)]
+    /// Fine X scroll (loopy x).
     fine_x: u8,
     read_buffer: u8,
     /// Dot within the current line 0..340.
@@ -93,6 +94,11 @@ impl Ppu {
     /// OAM contents.
     pub fn oam(&self) -> &[u8; OAM_LEN] {
         &self.oam
+    }
+
+    /// PPUSTATUS bits currently latched (for tests).
+    pub fn status_bits(&self) -> u8 {
+        self.status & 0xE0
     }
 
     fn vram_addr(&self) -> u16 {
