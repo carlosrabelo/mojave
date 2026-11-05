@@ -1,15 +1,17 @@
-//! Commodore 64. 6510 port, banked ROMs, VIC-II, SID, and two CIAs.
+//! Commodore 64. 6510 port, banked ROMs, VIC-II, SID, two CIAs, and media slots.
 
 use crate::devices::c64::{CLOCK_HZ, FRAME_HZ, Map, SCREEN_HEIGHT, SCREEN_WIDTH, VicVideo};
 use crate::{Cpu, M6502, Machine};
 
-/// PAL C64. Datasette and the disk slot attach in a later task.
+/// PAL C64 with datasette and a `.d64` diskette shortcut.
 pub fn machine() -> Machine<Box<dyn Cpu>> {
     let mut machine = Machine::new(Box::new(M6502::new()) as Box<dyn Cpu>);
     machine.set_guest_cpu_clock_hz(CLOCK_HZ);
     machine.set_frame_hz(FRAME_HZ);
     machine.set_screen_size(SCREEN_WIDTH, SCREEN_HEIGHT);
     let map = Map::new();
+    machine.set_cassette(map.cassette());
+    machine.set_diskette(map.diskette());
     machine.set_video(VicVideo::new(map.state()));
     machine.attach_device(0x0000, 0, map).expect("map");
     machine
@@ -124,5 +126,62 @@ mod tests {
         let bus = built.bus();
         bus.borrow_mut().write(0xD800, 0xAB);
         assert_eq!(bus.borrow_mut().read(0xD800), 0x0B);
+    }
+
+    #[test]
+    fn play_feeds_ear_bits_through_port_0001_bit_4() {
+        let image = {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(b"MJCS");
+            bytes.push(1);
+            bytes.extend_from_slice(&[0, 0, 0]);
+            bytes.extend_from_slice(&4u32.to_le_bytes());
+            bytes.extend_from_slice(&1u32.to_le_bytes());
+            bytes.push(0b1010_0000);
+            bytes
+        };
+        let mut built = machine();
+        built.set_guest_cpu_clock_hz(1);
+        let tape = built.cassette().unwrap();
+        tape.set_guest_cpu_clock_hz(1);
+        tape.load_image(&image).unwrap();
+        tape.play().unwrap();
+        let bus = built.bus();
+        assert_eq!(bus.borrow_mut().read(0x0001) & 0x10, 0x10);
+        built.tick(1);
+        assert_eq!(bus.borrow_mut().read(0x0001) & 0x10, 0x10);
+        built.tick(1);
+        assert_eq!(bus.borrow_mut().read(0x0001) & 0x10, 0);
+        built.tick(1);
+        assert_eq!(bus.borrow_mut().read(0x0001) & 0x10, 0x10);
+        tape.eject();
+        assert_eq!(bus.borrow_mut().read(0x0001) & 0x10, 0x10);
+    }
+
+    #[test]
+    fn a_port_write_drives_cassette_mic() {
+        let built = machine();
+        let tape = built.cassette().unwrap();
+        let bus = built.bus();
+        bus.borrow_mut().write(0x0001, 0x37 | 0x08);
+        assert!(tape.mic());
+        bus.borrow_mut().write(0x0001, 0x37);
+        assert!(!tape.mic());
+    }
+
+    #[test]
+    fn an_attached_d64_sector_reads_through_the_shortcut() {
+        let built = machine();
+        let disk = built.diskette().unwrap();
+        assert!(built.cassette().is_some());
+        let mut image = vec![0u8; 174_848];
+        image[0] = 0xDE;
+        image[1] = 0xAD;
+        disk.attach(image);
+        // Re-read via the map device path: attach mutated the shared Diskette.
+        let map_disk = built.diskette().unwrap();
+        let sector = crate::devices::c64::read_sector(&map_disk, 1, 0).unwrap();
+        assert_eq!(sector[0], 0xDE);
+        assert_eq!(sector[1], 0xAD);
     }
 }

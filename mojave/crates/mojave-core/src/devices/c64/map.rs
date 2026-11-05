@@ -3,12 +3,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::Device;
 use crate::devices::cia6526::Cia6526;
 use crate::devices::sid::Sid;
 use crate::devices::vic_ii::VicIi;
+use crate::{Cassette, Device, Diskette};
 
 use super::CLOCK_HZ;
+use super::d64::{self, SECTOR_SIZE};
 
 const RAM_SIZE: usize = 0x1_0000;
 const BASIC_SIZE: usize = 0x2000;
@@ -24,6 +25,9 @@ const PORT_RESET: u8 = 0x37;
 const LORAM: u8 = 0x01;
 const HIRAM: u8 = 0x02;
 const CHAREN: u8 = 0x04;
+const CAS_WRITE: u8 = 0x08;
+const CAS_SENSE: u8 = 0x10;
+const CAS_MOTOR: u8 = 0x20;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DWindow {
@@ -41,8 +45,13 @@ pub struct MapState {
     color_pad: [u8; COLOR_PAD],
     ddr: u8,
     port: u8,
-    /// External levels on port bits whose direction is input. Sense idles high.
+    /// External levels on port bits whose direction is input. Bit 4 follows EAR.
     port_in: u8,
+    /// Latched motor line (`0` = on). Stored only; does not gate play.
+    #[allow(dead_code)]
+    motor_on: bool,
+    tape: Cassette,
+    disk: Diskette,
     vic: VicIi,
     sid: Sid,
     cia1: Cia6526,
@@ -63,6 +72,9 @@ impl MapState {
             ddr: DDR_RESET,
             port: PORT_RESET,
             port_in: 0xFF,
+            motor_on: false,
+            tape: Cassette::new(),
+            disk: Diskette::new(),
             vic: VicIi::new(),
             sid,
             cia1: Cia6526::new(),
@@ -71,12 +83,28 @@ impl MapState {
         }
     }
 
-    fn effective_port(&self) -> u8 {
+    fn sync_cassette_sense(&mut self) {
+        let ear = u8::from(self.tape.ear()) << 4;
+        self.port_in = (self.port_in & !CAS_SENSE) | ear;
+    }
+
+    fn write_port(&mut self, value: u8) {
+        self.port = value;
+        self.tape.write(u8::from(value & CAS_WRITE != 0));
+        self.motor_on = value & CAS_MOTOR == 0;
+    }
+
+    fn effective_port(&mut self) -> u8 {
+        self.sync_cassette_sense();
+        (self.port & self.ddr) | (self.port_in & !self.ddr)
+    }
+
+    fn pla_bits(&self) -> u8 {
         (self.port & self.ddr) | (self.port_in & !self.ddr)
     }
 
     fn d_window(&self) -> DWindow {
-        let bits = self.effective_port();
+        let bits = self.pla_bits();
         let loram = bits & LORAM != 0;
         let hiram = bits & HIRAM != 0;
         let charen = bits & CHAREN != 0;
@@ -90,12 +118,11 @@ impl MapState {
     }
 
     fn basic_mapped(&self) -> bool {
-        let bits = self.effective_port();
-        bits & (LORAM | HIRAM) == LORAM | HIRAM
+        self.pla_bits() & (LORAM | HIRAM) == LORAM | HIRAM
     }
 
     fn kernal_mapped(&self) -> bool {
-        self.effective_port() & HIRAM != 0
+        self.pla_bits() & HIRAM != 0
     }
 
     fn read_a000(&self, offset: usize) -> u8 {
@@ -166,6 +193,8 @@ impl MapState {
     }
 
     fn tick_chips(&mut self, cycles: u32) {
+        self.tape.tick(cycles);
+        self.sync_cassette_sense();
         self.vic.tick(cycles);
         self.sid.tick(cycles);
         self.cia1.tick(cycles);
@@ -197,7 +226,23 @@ impl Map {
         Rc::clone(&self.state)
     }
 
-    /// Set an external input level on the 6510 port (cassette sense and similar).
+    /// Cassette latch the session transport drives.
+    pub fn cassette(&self) -> Cassette {
+        self.state.borrow().tape.clone()
+    }
+
+    /// Diskette image the session attaches.
+    pub fn diskette(&self) -> Diskette {
+        self.state.borrow().disk.clone()
+    }
+
+    /// Sector shortcut over an attached `.d64`. Empty or out of range is `None`.
+    pub fn read_sector(&self, track: u8, sector: u8) -> Option<[u8; SECTOR_SIZE]> {
+        let disk = self.state.borrow().disk.clone();
+        d64::read_sector(&disk, track, sector)
+    }
+
+    /// Set external input levels on the 6510 port. Bit 4 is overwritten by EAR.
     pub fn set_port_input(&mut self, value: u8) {
         self.state.borrow_mut().port_in = value;
     }
@@ -226,7 +271,7 @@ impl Device for Map {
         let mut state = self.state.borrow_mut();
         match address {
             0x0000 => state.ddr = value,
-            0x0001 => state.port = value,
+            0x0001 => state.write_port(value),
             0xD000..=0xDFFF if state.d_window() == DWindow::Io => {
                 state.write_io(usize::from(address) - 0xD000, value);
             }
@@ -269,15 +314,17 @@ impl Device for Map {
     fn reset(&mut self) {
         let mut state = self.state.borrow_mut();
         state.ddr = DDR_RESET;
-        state.port = PORT_RESET;
+        state.write_port(PORT_RESET);
         state.port_in = 0xFF;
         state.color_pad = [0; COLOR_PAD];
         state.last_raster = 0;
+        Device::reset(&mut state.tape);
         Device::reset(&mut state.vic);
         Device::reset(&mut state.sid);
         Device::reset(&mut state.cia1);
         Device::reset(&mut state.cia2);
         state.sid.set_clock_hz(CLOCK_HZ);
+        state.sync_cassette_sense();
         state.sync_vic_bank();
     }
 

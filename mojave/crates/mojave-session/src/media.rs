@@ -109,7 +109,7 @@ const CARTRIDGE: SlotDesc = SlotDesc {
 pub fn slots_for(id: &str) -> &'static [SlotDesc] {
     match id {
         "trs80m1l1" | "trs80m1l2" | "zx80" | "zx81" | "zxspectrum" => &[CASSETTE],
-        "trs80m3" => &[CASSETTE, DISKETTE],
+        "trs80m3" | "c64" => &[CASSETTE, DISKETTE],
         _ => &[],
     }
 }
@@ -466,6 +466,7 @@ mod tests {
         assert_eq!(slots_for("zx80")[0].kind, SlotKind::Cassette);
         assert_eq!(slots_for("trs80m3").len(), 2);
         assert_eq!(slots_for("trs80m3")[1].name, "diskette");
+        assert_eq!(slots_for("c64"), slots_for("trs80m3"));
     }
 
     #[test]
