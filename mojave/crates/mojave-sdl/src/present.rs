@@ -38,6 +38,8 @@ pub(crate) fn show(
     limit: Limit,
     video_driver: Option<&str>,
 ) -> Result<Shown, String> {
+    // SDL keeps one context per process and rejects init from a second thread.
+    let _video = video_gate();
     let (width, height) = {
         let frame = screen.borrow();
         (frame.width(), frame.height())
@@ -205,6 +207,11 @@ fn read_pixel(canvas: &Canvas<Window>, x: i32, y: i32) -> Result<u32, String> {
         | (u32::from(bytes[1]) << 8)
         | (u32::from(bytes[2]) << 16)
         | (u32::from(bytes[3]) << 24))
+}
+
+fn video_gate() -> std::sync::MutexGuard<'static, ()> {
+    static GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn sdl_rect(rect: DirtyRect) -> Rect {

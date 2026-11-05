@@ -68,7 +68,6 @@ impl Video {
             state.nmi_asserted = false;
         }
     }
-
 }
 
 impl Device for Video {

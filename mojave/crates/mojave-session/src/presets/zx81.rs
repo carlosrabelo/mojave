@@ -77,8 +77,8 @@ mod tests {
 
     #[test]
     fn standard_rom_paints_within_fifty_frames() {
-        use mojave_core::devices::zx81::FRAME_HZ;
         use mojave_core::ScreenRegistry;
+        use mojave_core::devices::zx81::FRAME_HZ;
 
         use crate::{Clock, Roms, apply_load_bins_for, step_for_frame};
 
@@ -91,13 +91,7 @@ mod tests {
         let mut machine = contract.machine();
         let roms = Roms::empty();
         let arg = rom.to_string_lossy().into_owned();
-        apply_load_bins_for(
-            &mut machine.bus().borrow_mut(),
-            &[&arg],
-            &roms,
-            &contract,
-        )
-        .unwrap();
+        apply_load_bins_for(&mut machine.bus().borrow_mut(), &[&arg], &roms, &contract).unwrap();
         machine.reset();
         let mut screens = ScreenRegistry::new();
         let _ = machine.request_screen(&mut screens, Some("main"), 256, 192);
@@ -115,6 +109,9 @@ mod tests {
                 }
             }
         }
-        assert!(white > 0, "expected painted pixels after boot; white={white}");
+        assert!(
+            white > 0,
+            "expected painted pixels after boot; white={white}"
+        );
     }
 }
