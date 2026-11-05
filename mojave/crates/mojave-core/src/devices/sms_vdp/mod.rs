@@ -1,4 +1,6 @@
-//! Master System VDP (315-5124). VRAM, CRAM, control protocol, and interrupts.
+//! Master System VDP (315-5124). VRAM, CRAM, control protocol, interrupts, and mode 4.
+
+mod video;
 
 use crate::Device;
 
@@ -15,6 +17,8 @@ const CODE_REGISTER: u8 = 2;
 const CODE_CRAM: u8 = 3;
 
 const REG0_LINE_IRQ: u8 = 0x10;
+const REG0_HIDE_LEFT: u8 = 0x20;
+const REG1_SPRITE_SIZE: u8 = 0x02;
 const REG1_FRAME_IRQ: u8 = 0x20;
 const REG1_DISPLAY: u8 = 0x40;
 
