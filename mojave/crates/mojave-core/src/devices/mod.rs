@@ -7,6 +7,7 @@ pub mod nes;
 pub mod ppu;
 pub mod sid;
 pub mod sinclair;
+pub mod sms_vdp;
 pub mod trs80m1;
 pub mod trs80m3;
 pub mod vic_ii;
