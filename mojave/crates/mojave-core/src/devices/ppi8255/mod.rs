@@ -67,6 +67,13 @@ impl Ppi8255 {
     /// Mode word (bit 7 set) or port C bit set/reset (bit 7 clear).
     pub fn write_control(&mut self, value: u8) {
         if value & 0x80 == 0 {
+            let bit = (value >> 1) & 0x07;
+            let mask = 1u8 << bit;
+            if value & 0x01 != 0 {
+                self.latch[PORT_C] |= mask;
+            } else {
+                self.latch[PORT_C] &= !mask;
+            }
             return;
         }
         let group_a = (value >> 5) & 0x03;
@@ -200,5 +207,22 @@ mod tests {
         ppi.write_control(0xA0); // group A mode 1 — rejected
         assert_eq!(ppi.mode_word(), 0x80);
         assert_eq!(ppi.read_a(), 0x11);
+    }
+
+    #[test]
+    fn bit_set_reset_flips_one_port_c_bit_and_leaves_the_rest() {
+        let mut ppi = Ppi8255::new();
+        // Port C all output
+        ppi.write_control(0x80);
+        ppi.write_c(0x00);
+        // Set bit 3 (control = 0b0_011_1 → bit select 3, value 1)
+        ppi.write_control(0x07);
+        assert_eq!(ppi.read_c(), 0x08);
+        // Set bit 0
+        ppi.write_control(0x01);
+        assert_eq!(ppi.read_c(), 0x09);
+        // Clear bit 3
+        ppi.write_control(0x06);
+        assert_eq!(ppi.read_c(), 0x01);
     }
 }
