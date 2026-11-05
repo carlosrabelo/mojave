@@ -1,12 +1,23 @@
-//! TMS9918A. VRAM, registers, status, and the frame interrupt.
+//! TMS9918A. VRAM, registers, status, frame interrupt, and mode paint.
+
+mod video;
 
 use crate::Device;
 
 const VRAM_LEN: usize = 0x4000;
 const REG_COUNT: usize = 8;
 
+const REG0_M3: u8 = 0x02;
+const REG1_MAG: u8 = 0x01;
+const REG1_SIZE: u8 = 0x02;
+const REG1_M2: u8 = 0x08;
+const REG1_M1: u8 = 0x10;
 const REG1_IRQ: u8 = 0x20;
+const REG1_BLANK: u8 = 0x40;
+
 const STATUS_FRAME: u8 = 0x80;
+const STATUS_FIFTH: u8 = 0x40;
+const STATUS_COINC: u8 = 0x20;
 
 /// TMS9918A. Device address 0 is the data port; 1 is the command port.
 #[derive(Clone)]
@@ -72,7 +83,7 @@ impl Tms9918a {
 
     fn read_status(&mut self) -> u8 {
         let value = self.status;
-        self.status &= !STATUS_FRAME;
+        self.status &= !(STATUS_FRAME | STATUS_FIFTH | STATUS_COINC);
         self.irq = false;
         self.latch = None;
         value
@@ -133,19 +144,16 @@ mod tests {
     #[test]
     fn a_register_then_vram_write_then_read_returns_that_byte() {
         let mut vdp = Tms9918a::new();
-        // Register 7 = 0xF1 (backdrop 1, text colour F) — latch then command.
         vdp.write(1, 0xF1);
         vdp.write(1, 0x80 | 7);
         assert_eq!(vdp.register(7), 0xF1);
 
-        // VRAM write at 0x1234.
         vdp.write(1, 0x34);
-        vdp.write(1, 0x12); // bit 6 clear → write setup
+        vdp.write(1, 0x12);
         vdp.write(0, 0xA5);
 
-        // VRAM read at 0x1234.
         vdp.write(1, 0x34);
-        vdp.write(1, 0x12 | 0x40); // bit 6 set → read setup
+        vdp.write(1, 0x12 | 0x40);
         assert_eq!(vdp.read(0), 0xA5);
     }
 
