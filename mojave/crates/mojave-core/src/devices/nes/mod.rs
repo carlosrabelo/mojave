@@ -1,8 +1,10 @@
-//! NES preset devices. Work RAM, mapper 0, and the shared cartridge image.
+//! NES preset devices. Work RAM, mapper 0, PPU/APU wiring, and the cartridge.
 
 mod map;
+mod video;
 
 pub use map::Map;
+pub use video::NesVideo;
 
 /// Guest CPU clock in hertz (NTSC).
 pub const CLOCK_HZ: u32 = 1_789_773;

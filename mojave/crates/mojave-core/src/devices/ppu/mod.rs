@@ -21,8 +21,34 @@ pub(crate) const STATUS_OVERFLOW: u8 = 0x20;
 pub(crate) const STATUS_SPRITE0: u8 = 0x40;
 const STATUS_VBLANK: u8 = 0x80;
 
+/// How `$2000`–`$2FFF` fold onto 2 KiB of CIRAM. `Flat` keeps the stub window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NametableMirror {
+    /// Four distinct 1 KiB tables (unit tests and an empty slot).
+    #[default]
+    Flat,
+    /// `$2000`=`$2400`, `$2800`=`$2C00`.
+    Horizontal,
+    /// `$2000`=`$2800`, `$2400`=`$2C00`.
+    Vertical,
+}
+
+/// Map a PPU bus address through nametable mirroring. Pattern and palette pass through.
+pub(crate) fn map_ppu_addr(address: u16, mirror: NametableMirror) -> u16 {
+    let addr = address & 0x3FFF;
+    if !(0x2000..0x3F00).contains(&addr) {
+        return addr;
+    }
+    let a = if addr >= 0x3000 { addr - 0x1000 } else { addr };
+    match mirror {
+        NametableMirror::Flat => a,
+        NametableMirror::Horizontal => 0x2000 | ((a & 0x800) >> 1) | (a & 0x3FF),
+        NametableMirror::Vertical => 0x2000 | (a & 0x400) | (a & 0x3FF),
+    }
+}
+
 /// NTSC 2C02. Offsets are masked with `0x07`. Pattern and nametable bytes come
-/// from the stubbed 16 KiB VRAM window; the NES preset wires that later.
+/// from the 16 KiB VRAM window; the NES preset fills CHR and sets mirroring.
 #[derive(Clone)]
 pub struct Ppu {
     ctrl: u8,
@@ -47,6 +73,9 @@ pub struct Ppu {
     /// NMI output pin.
     nmi_line: bool,
     vram: Rc<RefCell<[u8; VRAM_LEN]>>,
+    nametable_mirror: NametableMirror,
+    /// When false, pattern-table writes are ignored (CHR ROM).
+    chr_writable: bool,
 }
 
 impl Ppu {
@@ -68,7 +97,34 @@ impl Ppu {
             scanline: 0,
             nmi_line: false,
             vram: Rc::new(RefCell::new([0; VRAM_LEN])),
+            nametable_mirror: NametableMirror::Flat,
+            chr_writable: true,
         }
+    }
+
+    /// Horizontal or vertical CIRAM mirroring from the cartridge header.
+    pub fn set_nametable_mirroring(&mut self, vertical: bool) {
+        self.nametable_mirror = if vertical {
+            NametableMirror::Vertical
+        } else {
+            NametableMirror::Horizontal
+        };
+    }
+
+    /// Allow or ignore pattern-table writes (CHR RAM vs CHR ROM).
+    pub fn set_chr_writable(&mut self, writable: bool) {
+        self.chr_writable = writable;
+    }
+
+    /// Current nametable mirror mode (for paint).
+    pub(crate) fn nametable_mirror(&self) -> NametableMirror {
+        self.nametable_mirror
+    }
+
+    /// Replace OAM from a CPU-page DMA (`$4014`).
+    pub fn load_oam(&mut self, bytes: &[u8; OAM_LEN]) {
+        self.oam = *bytes;
+        self.oam_addr = 0;
     }
 
     /// Current scanline.
@@ -128,7 +184,8 @@ impl Ppu {
         if Self::is_palette(addr) {
             self.palette[Self::palette_index(addr)]
         } else {
-            self.vram.borrow()[usize::from(addr)]
+            let mapped = map_ppu_addr(addr, self.nametable_mirror);
+            self.vram.borrow()[usize::from(mapped)]
         }
     }
 
@@ -136,8 +193,11 @@ impl Ppu {
         let addr = address & 0x3FFF;
         if Self::is_palette(addr) {
             self.palette[Self::palette_index(addr)] = value & 0x3F;
+        } else if addr < 0x2000 && !self.chr_writable {
+            // CHR ROM.
         } else {
-            self.vram.borrow_mut()[usize::from(addr)] = value;
+            let mapped = map_ppu_addr(addr, self.nametable_mirror);
+            self.vram.borrow_mut()[usize::from(mapped)] = value;
         }
     }
 

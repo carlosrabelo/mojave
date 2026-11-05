@@ -3,7 +3,7 @@
 use crate::framebuffer::Framebuffer;
 use crate::{SharedBus, Video};
 
-use super::{Ppu, STATUS_OVERFLOW, STATUS_SPRITE0, VRAM_LEN};
+use super::{Ppu, STATUS_OVERFLOW, STATUS_SPRITE0, VRAM_LEN, map_ppu_addr};
 
 const SCREEN_W: u16 = 256;
 const SCREEN_H: u16 = 240;
@@ -148,10 +148,13 @@ impl Ppu {
                 let tile_x = (x / 8) % 32;
                 let col = x % 8;
 
-                let nt_addr = nt_base + tile_y * 32 + tile_x;
-                let tile = vram[usize::from(nt_addr & 0x3FFF)];
-                let attr_addr = nt_base + 0x3C0 + (tile_y / 4) * 8 + (tile_x / 4);
-                let attr = vram[usize::from(attr_addr & 0x3FFF)];
+                let nt_addr = map_ppu_addr(nt_base + tile_y * 32 + tile_x, self.nametable_mirror());
+                let tile = vram[usize::from(nt_addr)];
+                let attr_addr = map_ppu_addr(
+                    nt_base + 0x3C0 + (tile_y / 4) * 8 + (tile_x / 4),
+                    self.nametable_mirror(),
+                );
+                let attr = vram[usize::from(attr_addr)];
                 let shift = ((tile_y & 2) << 1) | (tile_x & 2);
                 let palette = (attr >> shift) & 0x03;
 
