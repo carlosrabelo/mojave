@@ -63,6 +63,7 @@ impl Registry {
             crate::presets::zx80(),
             crate::presets::zx81(),
             crate::presets::zxspectrum(),
+            crate::presets::c64(),
         ])
     }
 

@@ -1,5 +1,6 @@
 //! Builtin machines. Each preset is one registry contract.
 
+mod c64;
 mod m6502;
 mod m6507;
 mod trs80m1l1;
@@ -10,6 +11,7 @@ mod zx80;
 mod zx81;
 mod zxspectrum;
 
+pub(crate) use c64::contract as c64;
 pub(crate) use m6502::contract as m6502;
 pub(crate) use m6507::contract as m6507;
 pub(crate) use trs80m1l1::contract as trs80m1l1;

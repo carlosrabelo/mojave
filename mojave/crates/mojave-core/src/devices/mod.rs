@@ -1,5 +1,6 @@
 //! Family and catalog devices.
 
+pub mod c64;
 pub mod cia6526;
 pub mod sid;
 pub mod sinclair;
