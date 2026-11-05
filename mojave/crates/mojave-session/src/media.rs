@@ -108,7 +108,7 @@ const CARTRIDGE: SlotDesc = SlotDesc {
 /// Slots the preset named `id` owns.
 pub fn slots_for(id: &str) -> &'static [SlotDesc] {
     match id {
-        "trs80m1l1" | "trs80m1l2" | "zx80" | "zx81" => &[CASSETTE],
+        "trs80m1l1" | "trs80m1l2" | "zx80" | "zx81" | "zxspectrum" => &[CASSETTE],
         "trs80m3" => &[CASSETTE, DISKETTE],
         _ => &[],
     }
@@ -461,6 +461,7 @@ mod tests {
     fn builtin_presets_publish_the_documented_slots() {
         assert!(slots_for("z80").is_empty());
         assert_eq!(slots_for("zx80"), slots_for("zx81"));
+        assert_eq!(slots_for("zx80"), slots_for("zxspectrum"));
         assert_eq!(slots_for("zx80")[0].name, "cassette");
         assert_eq!(slots_for("zx80")[0].kind, SlotKind::Cassette);
         assert_eq!(slots_for("trs80m3").len(), 2);

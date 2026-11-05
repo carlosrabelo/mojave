@@ -5,3 +5,4 @@ pub mod trs80m1l2;
 pub mod trs80m3;
 pub mod zx80;
 pub mod zx81;
+pub mod zxspectrum;
