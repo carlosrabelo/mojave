@@ -88,6 +88,9 @@ pub(crate) fn run_session(
     if let Some(tape) = machine.cassette() {
         media.set_cassette(tape);
     }
+    if let Some(disk) = machine.diskette() {
+        media.set_diskette(disk);
+    }
     let _media = media;
     let specs: Vec<&str> = options.loads.iter().map(String::as_str).collect();
     let roms = match Roms::from_process() {

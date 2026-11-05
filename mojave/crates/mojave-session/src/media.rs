@@ -6,7 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
-use mojave_core::Cassette;
+use mojave_core::devices::trs80m3::IMAGE_LEN;
+use mojave_core::{Cassette, Diskette};
 
 /// Kind of removable slot a preset may own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +119,7 @@ struct BoundSlot {
 pub struct Media {
     slots: Vec<BoundSlot>,
     cassette: Option<Cassette>,
+    diskette: Option<Diskette>,
 }
 
 impl Media {
@@ -126,6 +128,7 @@ impl Media {
         Self {
             slots: Vec::new(),
             cassette: None,
+            diskette: None,
         }
     }
 
@@ -142,12 +145,18 @@ impl Media {
                 })
                 .collect(),
             cassette: None,
+            diskette: None,
         }
     }
 
     /// Bind the machine's cassette latch. Attach and the transport controls use it.
     pub fn set_cassette(&mut self, tape: Cassette) {
         self.cassette = Some(tape);
+    }
+
+    /// Bind the machine's diskette image. Attach and eject drive it.
+    pub fn set_diskette(&mut self, disk: Diskette) {
+        self.diskette = Some(disk);
     }
 
     /// Bound image bytes for `slot`, when present.
@@ -260,6 +269,11 @@ impl MediaApi for Media {
             tape.load_image(&bytes)
                 .map_err(|_| MediaError::InvalidImage("cassette".into()))?;
         }
+        if kind == SlotKind::Diskette
+            && let Some(disk) = &self.diskette
+        {
+            disk.attach(bytes.clone());
+        }
         let bound = self.slot_mut(slot)?;
         bound.path = Some(path.to_path_buf());
         bound.bytes = Some(bytes);
@@ -272,6 +286,11 @@ impl MediaApi for Media {
             && let Some(tape) = &self.cassette
         {
             tape.eject();
+        }
+        if kind == SlotKind::Diskette
+            && let Some(disk) = &self.diskette
+        {
+            disk.eject();
         }
         let bound = self.slot_mut(slot)?;
         bound.path = None;
@@ -327,7 +346,7 @@ fn validate_cassette(bytes: &[u8]) -> Result<(), MediaError> {
 fn validate_diskette(path: &Path, bytes: &[u8]) -> Result<(), MediaError> {
     match extension(path).as_str() {
         "dsk" => {
-            if bytes.is_empty() || !bytes.len().is_multiple_of(256) {
+            if bytes.len() != IMAGE_LEN {
                 return Err(MediaError::InvalidImage("dsk".into()));
             }
             Ok(())
@@ -371,7 +390,7 @@ fn validate_ines(bytes: &[u8]) -> Result<(), MediaError> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{Media, MediaApi, MediaError, SlotKind, slots_for};
+    use super::{IMAGE_LEN, Media, MediaApi, MediaError, SlotKind, slots_for};
 
     struct TempFile(PathBuf);
 
@@ -471,11 +490,37 @@ mod tests {
     #[test]
     fn a_valid_dsk_attaches_on_the_model_iii_diskette_slot() {
         let path = std::env::temp_dir().join(format!("mojave-media-ok-{}.dsk", std::process::id()));
-        std::fs::write(&path, vec![0u8; 256]).unwrap();
+        std::fs::write(&path, vec![0u8; IMAGE_LEN]).unwrap();
         let mut media = Media::for_preset("trs80m3");
         media.attach("diskette", &path).unwrap();
-        assert_eq!(media.bytes("diskette").unwrap().len(), 256);
+        assert_eq!(media.bytes("diskette").unwrap().len(), IMAGE_LEN);
         media.eject("diskette").unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn an_attached_model_iii_diskette_reads_through_37ef() {
+        use crate::Registry;
+
+        let path =
+            std::env::temp_dir().join(format!("mojave-media-fdc-{}.dsk", std::process::id()));
+        let mut image = vec![0u8; IMAGE_LEN];
+        image[0] = 0xDE;
+        image[1] = 0xAD;
+        std::fs::write(&path, &image).unwrap();
+        let contract = Registry::builtin().lookup("trs80m3").copied().unwrap();
+        let machine = contract.machine();
+        let mut media = Media::for_preset("trs80m3");
+        media.set_diskette(machine.diskette().unwrap());
+        media.attach("diskette", &path).unwrap();
+        let bus = machine.bus();
+        bus.borrow_mut().write(0x37ED, 0);
+        bus.borrow_mut().write(0x37EE, 1);
+        bus.borrow_mut().write(0x37EC, 0x80);
+        assert_eq!(bus.borrow_mut().read(0x37EF), 0xDE);
+        assert_eq!(bus.borrow_mut().read(0x37EF), 0xAD);
+        media.eject("diskette").unwrap();
+        assert_eq!(bus.borrow_mut().read(0x37EC) & 0x80, 0x80);
         let _ = std::fs::remove_file(&path);
     }
 

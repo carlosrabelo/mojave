@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::{
-    Bus, Cassette, Cpu, Device, HostKey, Keyboard, Overlap, ScreenRegistry, SharedBus,
+    Bus, Cassette, Cpu, Device, Diskette, HostKey, Keyboard, Overlap, ScreenRegistry, SharedBus,
     SharedFramebuffer, Tty, Video,
 };
 
@@ -24,6 +24,7 @@ pub struct Machine<C: Cpu> {
     keyboard: Option<Rc<RefCell<dyn Keyboard>>>,
     tty: Option<Tty>,
     cassette: Option<Cassette>,
+    diskette: Option<Diskette>,
 }
 
 /// Bus mapping that forwards to the device the machine owns.
@@ -72,6 +73,7 @@ impl<C: Cpu> Machine<C> {
             keyboard: None,
             tty: None,
             cassette: None,
+            diskette: None,
         }
     }
 
@@ -181,6 +183,16 @@ impl<C: Cpu> Machine<C> {
     /// The cassette latch installed by the preset, when it has one.
     pub fn cassette(&self) -> Option<Cassette> {
         self.cassette.clone()
+    }
+
+    /// Remember the diskette image the session attaches.
+    pub fn set_diskette(&mut self, disk: Diskette) {
+        self.diskette = Some(disk);
+    }
+
+    /// The diskette image installed by the preset, when it has one.
+    pub fn diskette(&self) -> Option<Diskette> {
+        self.diskette.clone()
     }
 
     /// Interrupt the guest. A TTY machine gets a break on the line. A keyboard

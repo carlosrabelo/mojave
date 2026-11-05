@@ -24,22 +24,29 @@ The ROM image is 14 KiB (`0x0000`–`0x3800`) with the latch window punched in. 
 | `0x37E4` | ROM byte | cassette drive select, stored |
 | `0x37E8` | `0x3F` when ready; bit 7 set means busy (`0xBF`) | printer data, stored, not printed |
 | `0x37E9` | last printer byte | same store as `0x37E8` |
-| `0x37EC` | ROM byte | disk command, stored |
-| `0x37ED` | ROM byte | track, stored |
-| `0x37EE` | ROM byte | sector, stored |
-| `0x37EF` | ROM byte | disk data, stored |
+| `0x37EC` | FDC status | FDC command |
+| `0x37ED` | FDC track | FDC track |
+| `0x37EE` | FDC sector | FDC sector |
+| `0x37EF` | FDC data | FDC data |
 
-Any other offset in `0x37E0`–`0x37F0` reads the ROM byte and ignores writes. Cassette and disk latches store a write but a read still returns the ROM byte: the 14 KiB image executes `LD (4177),HL` and `JP 022E` through `0x37E0`–`0x37E4`, and `CALL 021B` at `0x37EB`. The floppy stub lives on ports `0xF0`–`0xF4`. Cassette and disk stay idle: storing a latch does not move a head or a tape. Spec `016` replaces the disk store. The printer at `0x37E8`–`0x37E9` is the live read overlay.
+Any other offset in `0x37E0`–`0x37F0` reads the ROM byte and ignores writes. Cassette and drive-select latches store a write but a read still returns the ROM byte: the 14 KiB image executes `LD (4177),HL` and `JP 022E` through `0x37E0`–`0x37E4`, and `CALL 021B` at `0x37EB`. The printer at `0x37E8`–`0x37E9` is a live read overlay. The FDC overlays `0x37EC`–`0x37EF` the same way, and mirrors on ports `0xF0`–`0xF3`.
+
+## Diskette
+
+Slot `diskette`. Container `.dsk` (JV1). Single-sided. Forty tracks (0–39). Eighteen sectors per track, numbered 1–18 in the sector register. Each sector is 256 bytes. File offset is `(track * 18 + (sector - 1)) * 256`. Image length is exactly 184320 bytes.
+
+Command `0x80` (read sector) loads that sector into the data register. Each read of `0x37EF` (or port `0xF3`) returns the next byte. Command `0xA0` (write sector) takes 256 data writes and stores them back into the image. Command `0x00` (restore) sets the track register to 0. A track or sector the image cannot satisfy sets not-found in the status register and does not change guest RAM except through later data reads. With no image attached, status bit 7 (not ready) is set.
 
 ## Ports
 
 The block `0xE0`–`0x100` is attached with low-byte decode.
 
 - `0xE0`–`0xE3`: read returns the interrupt status, active low (0 means the source is asserted). Write sets the mask. Bit 2 of the mask enables the 30 Hz real-time interrupt. A read of port `0xEC` clears the pending RTC bit. Reading `0xE0` does not.
-- `0xE4`–`0xE7`: read returns NMI status, active low (0 means the source is asserted). Write bit 6 enables disk DRQ as NMI, bit 7 enables disk INTRQ as NMI. With the floppy stub, both status bits read as 1 and no NMI fires until the disk-index task, which raises one NMI when the stub's index pulse is asserted and bit 7 was enabled.
+- `0xE4`–`0xE7`: read returns NMI status, active low (0 means the source is asserted). Write bit 6 enables disk DRQ as NMI, bit 7 enables disk INTRQ as NMI. Disk index raises one NMI when the controller's index pulse is asserted and bit 7 was enabled.
 - `0xEC`: write bit 2 selects 32-column mode when set and 64-column mode when clear. Write bit 3 selects the alternate character set when set. A read returns `0xFF` and clears the pending RTC interrupt. The other bits are stored and have no effect until a later spec names them.
 - `0xE8`–`0xEB`: RS-232 stub. `0xE8` read is modem status `0xFF` after reset; write is a master-reset that restores that idle value. `0xE9` stores a baud byte. `0xEA` stores control and reads it back. `0xEB` write stores TX; read returns the last RX byte, 0 after reset. No bits move on the wire.
-- `0xF0`–`0xF4`: floppy stub. Reads return `0xFF`. Writes are stored per port. No command is executed.
+- `0xF0`–`0xF3`: FDC status/command, track, sector, and data (same registers as `0x37EC`–`0x37EF`).
+- `0xF4`: unused. Reads return `0xFF`. Writes are ignored.
 
 ## Video
 

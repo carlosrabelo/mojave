@@ -31,7 +31,7 @@ No other diskette extension is accepted.
 
 A JV1 image is a raw sector dump with no header. Sectors are 256 bytes. The byte order is track 0 sector 0, then the rest of that track in sector order, then track 1, and so on. Side 0 is the only side in the first version.
 
-The Model III task names the track count and the sectors per track it accepts, and how a read or write command addresses a byte inside this dump. Until that decoder runs, attach still accepts a `.dsk` whose length is a positive multiple of 256 bytes.
+Model III accepts a single-sided image of exactly 40 tracks × 18 sectors × 256 bytes (184320 bytes). Sectors are numbered 1–18. The byte at file offset `(track * 18 + (sector - 1)) * 256` is the first byte of that sector. See `docs/machines/trs80m3.md`.
 
 ### D64 (`.d64`)
 

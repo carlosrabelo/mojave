@@ -1,19 +1,22 @@
 //! TRS-80 Model III. 14 KiB of ROM with a latch window, video RAM, and 48 KiB of RAM.
 
-use crate::devices::trs80m3::{CassettePort, Floppy, KeyMatrix, Ports, Rom, Video};
-use crate::{Cpu, Machine, Memory, Z80};
+use crate::devices::trs80m3::{CassettePort, Fdc, Floppy, KeyMatrix, Ports, Rom, Video};
+use crate::{Cpu, Diskette, Machine, Memory, Z80};
 
 /// Model III machine. ROM ignores guest writes. RAM covers `0x4000` through the end.
 ///
 /// The ROM image is 14 KiB. Addresses `0x37E0`–`0x37F0` are the latch window: a
-/// `load` writes those bytes under the window. Cassette and disk offsets store a
-/// write and still read the ROM byte; the printer overlays `0x37E8`–`0x37E9`.
+/// `load` writes those bytes under the window. The printer overlays `0x37E8`–`0x37E9`.
+/// The FDC overlays `0x37EC`–`0x37EF` and ports `0xF0`–`0xF3`.
 pub fn machine() -> Machine<Box<dyn Cpu>> {
     let mut machine = Machine::new(Box::new(Z80::new()) as Box<dyn Cpu>);
     machine.set_guest_cpu_clock_hz(2_027_520);
     machine.set_screen_size(512, 192);
+    let disk = Diskette::new();
+    machine.set_diskette(disk.clone());
+    let fdc = Fdc::new(disk);
     machine
-        .attach_device(0x0000, 0x3800, Rom::new())
+        .attach_device(0x0000, 0x3800, Rom::with_fdc(fdc.clone()))
         .expect("rom");
     let keys = KeyMatrix::new();
     machine
@@ -28,7 +31,7 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x4000, 0, Memory::new(0xC000, false))
         .expect("ram");
-    let floppy = Floppy::new(ports.clone());
+    let floppy = Floppy::new(ports.clone(), fdc);
     machine
         .bus()
         .borrow_mut()
@@ -86,10 +89,10 @@ mod tests {
         assert_eq!(bus.borrow_mut().read(0x37E0), 0);
         bus.borrow_mut().write(0x37E1, 0x33);
         assert_eq!(bus.borrow_mut().read(0x37E1), 0);
-        bus.borrow_mut().write(0x37EC, 0x01);
         bus.borrow_mut().write(0x37ED, 0x02);
-        assert_eq!(bus.borrow_mut().read(0x37EC), 0);
-        assert_eq!(bus.borrow_mut().read(0x37ED), 0);
+        assert_eq!(bus.borrow_mut().read(0x37ED), 0x02);
+        // No diskette attached: status is not ready.
+        assert_eq!(bus.borrow_mut().read(0x37EC) & 0x80, 0x80);
         bus.borrow_mut().write(0x4000, 0x41);
         assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
         bus.borrow_mut().write(0xFFFF, 0x42);
@@ -167,7 +170,7 @@ mod tests {
         assert_eq!(bus.borrow_mut().read_port(0x00E4), 0xFF);
         bus.borrow_mut().write_port(0x00EC, 0x0C);
         assert_eq!(bus.borrow_mut().read_port(0x00EC), 0xFF);
-        assert_eq!(bus.borrow_mut().read_port(0x00F0), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x00F0) & 0x80, 0x80);
         assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
         built.reset();
         assert_eq!(bus.borrow_mut().read_port(0x00E0), 0xFF);
@@ -231,17 +234,31 @@ mod tests {
     }
 
     #[test]
-    fn floppy_ports_read_ff_and_do_not_change_ram() {
+    fn floppy_ports_mirror_the_fdc_and_do_not_change_ram() {
         let built = machine();
         let bus = built.bus();
         bus.borrow_mut().write(0x4000, 0x41);
-        bus.borrow_mut().write_port(0x00F0, 0x55);
-        bus.borrow_mut().write_port(0x00F4, 0x66);
-        assert_eq!(bus.borrow_mut().read_port(0x00F0), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x00F0) & 0x80, 0x80);
+        bus.borrow_mut().write_port(0x00F1, 0x02);
+        assert_eq!(bus.borrow_mut().read_port(0x00F1), 0x02);
         assert_eq!(bus.borrow_mut().read_port(0x00F4), 0xFF);
-        assert_eq!(bus.borrow_mut().read_port(0x01F0), 0xFF);
         assert_eq!(bus.borrow_mut().read_port(0x00F5), 0xFF);
         assert_eq!(bus.borrow_mut().read(0x4000), 0x41);
+    }
+
+    #[test]
+    fn an_attached_diskette_reads_through_37ef_after_a_read_command() {
+        use crate::devices::trs80m3::IMAGE_LEN;
+
+        let built = machine();
+        let mut image = vec![0; IMAGE_LEN];
+        image[256] = 0xC3; // track 0 sector 2
+        built.diskette().unwrap().attach(image);
+        let bus = built.bus();
+        bus.borrow_mut().write(0x37ED, 0);
+        bus.borrow_mut().write(0x37EE, 2);
+        bus.borrow_mut().write(0x37EC, 0x80);
+        assert_eq!(bus.borrow_mut().read(0x37EF), 0xC3);
     }
 
     #[test]

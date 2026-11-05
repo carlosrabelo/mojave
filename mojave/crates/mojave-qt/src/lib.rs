@@ -232,6 +232,9 @@ impl Host {
         if let Some(tape) = machine.cassette() {
             self.media.set_cassette(tape);
         }
+        if let Some(disk) = machine.diskette() {
+            self.media.set_diskette(disk);
+        }
         self.machine = Some(machine);
     }
 

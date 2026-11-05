@@ -1,60 +1,53 @@
-//! Floppy stub on ports `0xF0`–`0xF4`. Reads return `0xFF`. No command runs.
-
-use std::cell::RefCell;
-use std::rc::Rc;
+//! Floppy controller on ports `0xF0`–`0xF4`, backed by the shared FDC.
 
 use crate::{Device, PortDevice};
 
-use super::Ports;
+use super::{Fdc, Ports};
 
-const PORTS: usize = 5;
-
-struct Store {
-    bytes: [u8; PORTS],
-}
-
-/// Idle floppy. An index pulse raises NMI only when port `0xE4` bit 7 is enabled.
+/// Port `0xF0`–`0xF4` mirror of the memory-mapped disk latches.
+///
+/// An index pulse raises NMI only when port `0xE4` bit 7 is enabled.
 #[derive(Clone)]
 pub struct Floppy {
     ports: Ports,
-    store: Rc<RefCell<Store>>,
+    fdc: Fdc,
 }
 
 impl Floppy {
-    /// Five idle ports. Index is released.
-    pub fn new(ports: Ports) -> Self {
-        Self {
-            ports,
-            store: Rc::new(RefCell::new(Store { bytes: [0; PORTS] })),
-        }
+    /// Shared `fdc` and NMI index on `ports`.
+    pub fn new(ports: Ports, fdc: Fdc) -> Self {
+        Self { ports, fdc }
+    }
+
+    /// The floppy controller this port block drives.
+    pub fn fdc(&self) -> Fdc {
+        self.fdc.clone()
     }
 
     /// Assert or release the index pulse on the shared NMI status.
     pub fn set_index(&self, asserted: bool) {
         self.ports.set_index(asserted);
     }
-
-    /// Last byte written to that port offset, when the offset is in range.
-    #[cfg(test)]
-    pub fn stored(&self, offset: u16) -> Option<u8> {
-        self.store.borrow().bytes.get(usize::from(offset)).copied()
-    }
-}
-
-impl Default for Floppy {
-    fn default() -> Self {
-        Self::new(Ports::new())
-    }
 }
 
 impl PortDevice for Floppy {
-    fn read_port(&mut self, _address: u16) -> u8 {
-        0xFF
+    fn read_port(&mut self, address: u16) -> u8 {
+        match address {
+            0 => self.fdc.status(),
+            1 => self.fdc.track(),
+            2 => self.fdc.sector(),
+            3 => self.fdc.read_data(),
+            _ => 0xFF,
+        }
     }
 
     fn write_port(&mut self, address: u16, value: u8) {
-        if let Some(slot) = self.store.borrow_mut().bytes.get_mut(usize::from(address)) {
-            *slot = value;
+        match address {
+            0 => self.fdc.command(value),
+            1 => self.fdc.set_track(value),
+            2 => self.fdc.set_sector(value),
+            3 => self.fdc.write_data(value),
+            _ => {}
         }
     }
 }
@@ -67,39 +60,44 @@ impl Device for Floppy {
     fn write(&mut self, _address: u16, _value: u8) {}
 
     fn reset(&mut self) {
-        self.store.borrow_mut().bytes = [0; PORTS];
         self.ports.set_index(false);
+        self.fdc.set_track(0);
+        self.fdc.set_sector(1);
+        if self.fdc.attached() {
+            self.fdc.command(0x00);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{Device, PortDevice};
+    use crate::{Cpu, Device, Machine, PortDevice, Z80};
 
     use super::Floppy;
-    use crate::devices::trs80m3::Ports;
+    use crate::Diskette;
+    use crate::devices::trs80m3::fdc::{IMAGE_LEN, STATUS_DRQ};
+    use crate::devices::trs80m3::{Fdc, Ports};
 
     #[test]
-    fn a_write_is_stored_and_a_read_returns_ff() {
-        let mut floppy = Floppy::new(Ports::new());
-        assert_eq!(floppy.read_port(0), 0xFF);
-        floppy.write_port(0, 0x41);
-        assert_eq!(floppy.stored(0), Some(0x41));
-        assert_eq!(floppy.read_port(0), 0xFF);
-        floppy.write_port(4, 0x22);
-        assert_eq!(floppy.stored(4), Some(0x22));
-        floppy.write_port(5, 0x99);
-        assert_eq!(floppy.stored(5), None);
+    fn port_f0_reads_a_sector_from_an_attached_image() {
+        let disk = Diskette::new();
+        let fdc = Fdc::new(disk.clone());
+        let mut image = vec![0; IMAGE_LEN];
+        image[0] = 0x5A;
+        disk.attach(image);
+        let mut floppy = Floppy::new(Ports::new(), fdc);
+        floppy.write_port(1, 0);
+        floppy.write_port(2, 1);
+        floppy.write_port(0, 0x80);
+        assert_eq!(floppy.read_port(0) & STATUS_DRQ, STATUS_DRQ);
+        assert_eq!(floppy.read_port(3), 0x5A);
         Device::reset(&mut floppy);
-        assert_eq!(floppy.stored(0), Some(0));
     }
 
     #[test]
     fn index_pulse_raises_nmi_only_when_intrq_is_enabled() {
-        use crate::{Cpu, Machine, Z80};
-
         let ports = Ports::new();
-        let floppy = Floppy::new(ports.clone());
+        let floppy = Floppy::new(ports.clone(), Fdc::new(Diskette::new()));
         let mut machine = Machine::new(Box::new(Z80::new()) as Box<dyn Cpu>);
         machine
             .bus()

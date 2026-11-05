@@ -1,6 +1,8 @@
 //! 14 KiB ROM with the 16-byte latch window punched in at `0x37E0`.
 
-use crate::Device;
+use crate::{Device, Diskette};
+
+use super::Fdc;
 
 const SIZE: usize = 0x3800;
 const PAGE: usize = 0x0400;
@@ -8,7 +10,8 @@ const READY: u8 = 0x3F;
 const BUSY: u8 = 0xBF;
 
 /// Read-only ROM image. The printer at `0x37E8`–`0x37E9` overlays that image;
-/// cassette and disk latches store a write but still read as ROM.
+/// the FDC overlays `0x37EC`–`0x37EF`. Other cassette and drive latches store a
+/// write but still read as ROM.
 pub struct Rom {
     data: Vec<u8>,
     select: u8,
@@ -16,15 +19,17 @@ pub struct Rom {
     cassette: u8,
     printer: u8,
     printer_busy: bool,
-    command: u8,
-    track: u8,
-    sector: u8,
-    disk: u8,
+    fdc: Fdc,
 }
 
 impl Rom {
-    /// 14 KiB of zeroed ROM. Latches idle.
+    /// 14 KiB of zeroed ROM. Latches idle. Private empty diskette.
     pub fn new() -> Self {
+        Self::with_fdc(Fdc::new(Diskette::new()))
+    }
+
+    /// 14 KiB of zeroed ROM using `fdc` for the disk window.
+    pub fn with_fdc(fdc: Fdc) -> Self {
         Self {
             data: vec![0; SIZE],
             select: 0,
@@ -32,11 +37,13 @@ impl Rom {
             cassette: 0,
             printer: 0,
             printer_busy: false,
-            command: 0,
-            track: 0,
-            sector: 0,
-            disk: 0,
+            fdc,
         }
+    }
+
+    /// The floppy controller this ROM window drives.
+    pub fn fdc(&self) -> Fdc {
+        self.fdc.clone()
     }
 
     /// Set the printer busy flag. A guest write does not change it.
@@ -50,7 +57,7 @@ impl Rom {
         match address {
             0x37E1 => Some(self.drive0),
             0x37E4 => Some(self.cassette),
-            0x37EC => Some(self.command),
+            0x37EC => Some(self.fdc.status()),
             _ => None,
         }
     }
@@ -73,6 +80,10 @@ impl Device for Rom {
                 }
             }
             0x37E9 => self.printer,
+            0x37EC => self.fdc.status(),
+            0x37ED => self.fdc.track(),
+            0x37EE => self.fdc.sector(),
+            0x37EF => self.fdc.read_data(),
             _ => self.data.get(usize::from(address)).copied().unwrap_or(0),
         }
     }
@@ -83,10 +94,10 @@ impl Device for Rom {
             0x37E1 => self.drive0 = value,
             0x37E4 => self.cassette = value,
             0x37E8 | 0x37E9 => self.printer = value,
-            0x37EC => self.command = value,
-            0x37ED => self.track = value,
-            0x37EE => self.sector = value,
-            0x37EF => self.disk = value,
+            0x37EC => self.fdc.command(value),
+            0x37ED => self.fdc.set_track(value),
+            0x37EE => self.fdc.set_sector(value),
+            0x37EF => self.fdc.write_data(value),
             _ => {}
         }
     }
@@ -107,10 +118,11 @@ impl Device for Rom {
         self.cassette = 0;
         self.printer = 0;
         self.printer_busy = false;
-        self.command = 0;
-        self.track = 0;
-        self.sector = 0;
-        self.disk = 0;
+        self.fdc.set_track(0);
+        self.fdc.set_sector(1);
+        if self.fdc.attached() {
+            self.fdc.command(0x00);
+        }
     }
 
     fn direct_pointer(&mut self, offset: usize) -> *mut u8 {
@@ -130,6 +142,7 @@ mod tests {
     use crate::Device;
 
     use super::Rom;
+    use crate::devices::trs80m3::fdc::{IMAGE_LEN, STATUS_DRQ};
 
     #[test]
     fn unused_window_offset_returns_the_loaded_rom_byte() {
@@ -153,22 +166,16 @@ mod tests {
         rom.write(0x37E0, 0x12);
         rom.write(0x37E1, 0x33);
         rom.write(0x37E4, 0x44);
-        rom.write(0x37EC, 0xFF);
-        rom.write(0x37ED, 0x01);
-        rom.write(0x37EE, 0x03);
-        rom.write(0x37EF, 0x04);
         assert_eq!(rom.read(0x37E0), 0x77);
         assert_eq!(rom.read(0x37E1), 0x41);
         assert_eq!(rom.read(0x37E4), 0x02);
         assert_eq!(rom.read(0x37EB), 0xCD);
-        assert_eq!(rom.read(0x37EC), 0x1B);
-        assert_eq!(rom.read(0x37ED), 0x02);
-        assert_eq!(rom.read(0x37EE), 0x21);
-        assert_eq!(rom.read(0x37EF), 0x02);
+        // Disk window is the FDC, not the ROM image under it.
+        assert_eq!(rom.read(0x37EC) & 0x80, 0x80);
     }
 
     #[test]
-    fn used_latches_store_and_stay_idle() {
+    fn used_latches_store_and_the_fdc_reads_an_attached_sector() {
         let mut rom = Rom::new();
         assert_eq!(rom.read(0x37E0), 0);
         rom.write(0x37E0, 0x12);
@@ -179,26 +186,27 @@ mod tests {
         rom.write(0x37E4, 0x44);
         assert_eq!(rom.stored(0x37E4), Some(0x44));
         assert_eq!(rom.read(0x37E4), 0);
-        rom.write(0x37EC, 0x55);
-        assert_eq!(rom.stored(0x37EC), Some(0x55));
-        assert_eq!(rom.read(0x37EC), 0);
-        rom.write(0x37ED, 0x01);
-        rom.write(0x37EE, 0x02);
-        rom.write(0x37EF, 0x03);
-        assert_eq!(rom.read(0x37ED), 0);
-        assert_eq!(rom.read(0x37EE), 0);
-        assert_eq!(rom.read(0x37EF), 0);
+
+        let mut disk = vec![0; IMAGE_LEN];
+        disk[0] = 0x11;
+        disk[1] = 0x22;
+        rom.fdc().disk().attach(disk);
+        rom.write(0x37ED, 0);
+        rom.write(0x37EE, 1);
+        rom.write(0x37EC, 0x80);
+        assert_eq!(rom.read(0x37EC) & STATUS_DRQ, STATUS_DRQ);
+        assert_eq!(rom.read(0x37EF), 0x11);
+        assert_eq!(rom.read(0x37EF), 0x22);
+
         rom.write(0x37E8, 0x41);
         assert_eq!(rom.read(0x37E8), 0x3F);
         assert_eq!(rom.read(0x37E9), 0x41);
-        rom.write(0x37E9, 0x22);
-        assert_eq!(rom.read(0x37E9), 0x22);
         rom.set_busy(true);
         assert_eq!(rom.read(0x37E8), 0xBF);
         Device::reset(&mut rom);
         assert_eq!(rom.read(0x37E0), 0);
         assert_eq!(rom.read(0x37E8), 0x3F);
         assert_eq!(rom.read(0x37E9), 0);
-        assert_eq!(rom.stored(0x37EC), Some(0));
+        assert!(rom.fdc().attached());
     }
 }
