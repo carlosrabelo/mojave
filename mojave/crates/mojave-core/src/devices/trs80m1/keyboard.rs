@@ -156,7 +156,15 @@ fn place(key: HostKey) -> Option<(u8, u8)> {
         HostKey::Right => (6, 6),
         HostKey::Space => (6, 7),
         HostKey::Shift | HostKey::RightShift => (7, 0),
-        HostKey::Control | HostKey::CapsLock | HostKey::F1 | HostKey::F2 | HostKey::F3 => {
+        HostKey::Control
+        | HostKey::CapsLock
+        | HostKey::F1
+        | HostKey::F2
+        | HostKey::F3
+        | HostKey::Quote
+        | HostKey::Equals
+        | HostKey::Plus
+        | HostKey::Asterisk => {
             return None;
         }
     })

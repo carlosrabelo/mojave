@@ -1,10 +1,12 @@
 //! Commodore 64 preset devices. The PLA map owns the 6510 port and bank windows.
 
 mod d64;
+mod keyboard;
 mod map;
 mod video;
 
 pub use d64::{SECTOR_SIZE, read_sector, sector_offset};
+pub use keyboard::{Bridge, KeyMatrix};
 pub use map::Map;
 pub use video::VicVideo;
 

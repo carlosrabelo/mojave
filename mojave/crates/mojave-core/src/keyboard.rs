@@ -37,6 +37,7 @@ host_keys! {
     Enter, Shift, Up, Down, Left, Right, Space,
     Escape, Backspace, Clear,
     Control, CapsLock, F1, F2, F3, RightShift,
+    Quote, Equals, Plus, Asterisk,
 }
 
 /// Key down, key up, and one typed character.

@@ -10,6 +10,7 @@ use crate::{Cassette, Device, Diskette};
 
 use super::CLOCK_HZ;
 use super::d64::{self, SECTOR_SIZE};
+use super::keyboard::KeyMatrix;
 
 const RAM_SIZE: usize = 0x1_0000;
 const BASIC_SIZE: usize = 0x2000;
@@ -56,6 +57,7 @@ pub struct MapState {
     sid: Sid,
     cia1: Cia6526,
     cia2: Cia6526,
+    keys: KeyMatrix,
     last_raster: u16,
 }
 
@@ -79,8 +81,15 @@ impl MapState {
             sid,
             cia1: Cia6526::new(),
             cia2: Cia6526::new(),
+            keys: KeyMatrix::new(),
             last_raster: 0,
         }
+    }
+
+    fn sync_keyboard(&mut self) {
+        let columns = self.cia1.output_pins(0);
+        let rows = self.keys.rows_for(columns);
+        self.cia1.set_input(1, rows);
     }
 
     fn sync_cassette_sense(&mut self) {
@@ -147,7 +156,10 @@ impl MapState {
             0x400..=0x7FF => self.sid.read((offset - 0x400) as u16),
             0x800..=0xBE7 => self.vic.color_mut()[offset - 0x800] & 0x0F,
             0xBE8..=0xBFF => self.color_pad[offset - 0xBE8],
-            0xC00..=0xCFF => self.cia1.read((offset - 0xC00) as u16),
+            0xC00..=0xCFF => {
+                self.sync_keyboard();
+                self.cia1.read((offset - 0xC00) as u16)
+            }
             0xD00..=0xDFF => self.cia2.read((offset - 0xD00) as u16),
             _ => 0xFF,
         }
@@ -159,7 +171,10 @@ impl MapState {
             0x400..=0x7FF => self.sid.write((offset - 0x400) as u16, value),
             0x800..=0xBE7 => self.vic.color_mut()[offset - 0x800] = value & 0x0F,
             0xBE8..=0xBFF => self.color_pad[offset - 0xBE8] = value,
-            0xC00..=0xCFF => self.cia1.write((offset - 0xC00) as u16, value),
+            0xC00..=0xCFF => {
+                self.cia1.write((offset - 0xC00) as u16, value);
+                self.sync_keyboard();
+            }
             0xD00..=0xDFF => self.cia2.write((offset - 0xD00) as u16, value),
             _ => {}
         }
@@ -234,6 +249,11 @@ impl Map {
     /// Diskette image the session attaches.
     pub fn diskette(&self) -> Diskette {
         self.state.borrow().disk.clone()
+    }
+
+    /// Shared keyboard matrix the host bridge drives.
+    pub fn keys(&self) -> KeyMatrix {
+        self.state.borrow().keys.clone()
     }
 
     /// Sector shortcut over an attached `.d64`. Empty or out of range is `None`.

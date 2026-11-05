@@ -6,6 +6,8 @@ use std::rc::Rc;
 use crate::framebuffer::Framebuffer;
 use crate::{Device, SharedBus, Video as VideoDraw};
 
+use super::CYCLES_PER_FRAME;
+
 const PAPER_W: u16 = 256;
 const PAPER_H: u16 = 192;
 const BORDER_L: u16 = 48;
@@ -37,9 +39,12 @@ const PALETTE: [u32; 16] = [
 struct State {
     border: u8,
     frame: u32,
+    elapsed: u32,
+    irq: bool,
 }
 
 /// Shared ULA latch. Port `0xFE` writes the border; video paints it.
+/// Maskable INT pulses once per frame so the ROM can leave the copyright screen.
 #[derive(Clone, Default)]
 pub struct Ula {
     state: Rc<RefCell<State>>,
@@ -70,6 +75,24 @@ impl Ula {
         let mut state = self.state.borrow_mut();
         state.frame = state.frame.wrapping_add(1);
     }
+
+    fn tick(&self, cycles: u32) {
+        let mut state = self.state.borrow_mut();
+        state.irq = false;
+        state.elapsed = state.elapsed.saturating_add(cycles);
+        if state.elapsed >= CYCLES_PER_FRAME {
+            state.elapsed %= CYCLES_PER_FRAME;
+            state.irq = true;
+        }
+    }
+
+    fn irq(&self) -> bool {
+        self.state.borrow().irq
+    }
+
+    fn reset(&self) {
+        *self.state.borrow_mut() = State::default();
+    }
 }
 
 /// Paints paper and border from guest RAM into screen `main`.
@@ -96,6 +119,18 @@ impl Device for Video {
     }
 
     fn write(&mut self, _address: u16, _value: u8) {}
+
+    fn tick(&mut self, cycles: u32) {
+        self.ula.tick(cycles);
+    }
+
+    fn reset(&mut self) {
+        self.ula.reset();
+    }
+
+    fn irq(&self) -> bool {
+        self.ula.irq()
+    }
 }
 
 impl VideoDraw for Video {
@@ -146,6 +181,7 @@ fn colour(index: u8, bright: bool) -> u32 {
 mod tests {
     use crate::{Cpu, Machine, Memory, ScreenRegistry, Z80};
 
+    use super::super::CYCLES_PER_FRAME;
     use super::{BORDER_L, BORDER_T, PALETTE, Ula, Video, bitmap_addr};
 
     #[test]
@@ -183,6 +219,21 @@ mod tests {
         machine.refresh();
         let screen = machine.screen().unwrap();
         assert_eq!(screen.borrow().get_pixel(0, 0), PALETTE[1]);
+    }
+
+    #[test]
+    fn a_frame_of_ticks_asserts_maskable_int() {
+        use crate::Device;
+
+        let ula = Ula::new();
+        let mut video = Video::new(ula);
+        assert!(!video.irq());
+        video.tick(CYCLES_PER_FRAME - 1);
+        assert!(!video.irq());
+        video.tick(1);
+        assert!(video.irq());
+        video.tick(1);
+        assert!(!video.irq());
     }
 
     #[test]

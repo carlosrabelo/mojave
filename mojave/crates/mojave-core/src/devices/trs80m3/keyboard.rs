@@ -70,7 +70,9 @@ impl KeyMatrix {
             return;
         }
         rows.host_down[id] = true;
-        let (row, bit) = place(key);
+        let Some((row, bit)) = place(key) else {
+            return;
+        };
         let index = usize::from(row);
         let mask = LIVE[index] & (1 << bit);
         rows.held[index] |= mask;
@@ -88,7 +90,9 @@ impl KeyMatrix {
             return;
         }
         rows.host_down[id] = false;
-        let (row, bit) = place(key);
+        let Some((row, bit)) = place(key) else {
+            return;
+        };
         let index = usize::from(row);
         let mask = LIVE[index] & (1 << bit);
         rows.held[index] &= !mask;
@@ -98,8 +102,8 @@ impl KeyMatrix {
     }
 }
 
-fn place(key: HostKey) -> (u8, u8) {
-    match key {
+fn place(key: HostKey) -> Option<(u8, u8)> {
+    Some(match key {
         HostKey::At => (0, 0),
         HostKey::A => (0, 1),
         HostKey::B => (0, 2),
@@ -158,7 +162,10 @@ fn place(key: HostKey) -> (u8, u8) {
         HostKey::F1 => (7, 4),
         HostKey::F2 => (7, 5),
         HostKey::F3 => (7, 6),
-    }
+        HostKey::Quote | HostKey::Equals | HostKey::Plus | HostKey::Asterisk => {
+            return None;
+        }
+    })
 }
 
 impl Keyboard for KeyMatrix {

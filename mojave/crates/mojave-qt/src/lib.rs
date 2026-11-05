@@ -296,7 +296,7 @@ fn qt_host_key(code: u32) -> Option<HostKey> {
     }
     Some(match code {
         // Shifted US symbols still name the physical key, matching SDL scancodes.
-        0x21 | 0x23 | 0x24 | 0x25 | 0x5E | 0x26 | 0x2A | 0x28 | 0x29 | 0x40 => {
+        0x21 | 0x23 | 0x24 | 0x25 | 0x5E | 0x26 | 0x28 | 0x29 | 0x40 => {
             return shifted_digit(code);
         }
         0x3A | 0x3B | 0x00C7 => HostKey::Semicolon,
@@ -306,6 +306,10 @@ fn qt_host_key(code: u32) -> Option<HostKey> {
         0x2F | 0x3F => HostKey::Slash,
         0x20 => HostKey::Space,
         0x60 | 0x7E => HostKey::At,
+        0x27 | 0x22 => HostKey::Quote,
+        0x3D => HostKey::Equals,
+        0x2B => HostKey::Plus,
+        0x2A => HostKey::Asterisk,
         0x0100_0000 | 0x0100_0008 => HostKey::Escape,
         0x0100_0003 => HostKey::Backspace,
         0x0100_0004 | 0x0100_0005 => HostKey::Enter,
@@ -333,7 +337,6 @@ fn shifted_digit(code: u32) -> Option<HostKey> {
         0x25 => HostKey::Digit5,
         0x5E => HostKey::Digit6,
         0x26 => HostKey::Digit7,
-        0x2A => HostKey::Digit8,
         0x28 => HostKey::Digit9,
         0x29 => HostKey::Digit0,
         _ => return None,

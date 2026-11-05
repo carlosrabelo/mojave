@@ -35,7 +35,7 @@ Colour indices: `0` black, `1` blue, `2` red, `3` magenta, `4` green, `5` cyan, 
 
 ## Video
 
-50 Hz. Cycles per frame are `3_500_000 / 50` = 70_000. On each frame boundary the ULA paints screen `main`.
+50 Hz. Cycles per frame are `3_500_000 / 50` = 70_000. On each frame boundary the ULA paints screen `main` and pulses the Z80 maskable INT once so the ROM can leave the copyright screen.
 
 Paper is 256×192. The border is 48 pixels left, 48 right, 48 top, and 56 bottom. The framebuffer is therefore 352×296. Paper sits at pixel origin `(48, 48)` inside that frame. The border colour is bits 0–2 of the last write to port `0xFE` (same palette index as attributes, without bright).
 
@@ -56,7 +56,7 @@ Port read with low byte `0xFE`. The row is the address line among A8–A15 that 
 | A14 | ENTER | L | K | J | H |
 | A15 | SPACE | SYMBOL SHIFT | M | N | B |
 
-No key down returns `1` on the five low bits. The matrix is the `sinclair` family matrix. A bridge translates SDL and Qt key edges the same way as `zx80` and `zx81`: letters, digits, Space, Enter, Period, and Shift. Host Period drives SYMBOL SHIFT (the cell that is `.` on the ZX-80). Either host Shift is CAPS SHIFT. Host edit keys map while held: Backspace is CAPS SHIFT and 0 (DELETE), Left/Down/Up/Right are CAPS SHIFT and 5/6/7/8, and Clear is CAPS SHIFT and 1 (EDIT). A host text character does not press a key. A symbol is the chord those physical keys already form. On the Spectrum, `"` is SYMBOL SHIFT and P. Letters and digits stay down until the host key comes up.
+No key down returns `1` on the five low bits. The matrix is the `sinclair` family matrix. A Spectrum bridge maps the PC layout onto CAPS SHIFT / SYMBOL SHIFT legends: letters, digits, Space, and Enter are one-to-one. Left Shift is CAPS SHIFT. Right Shift and Control are SYMBOL SHIFT. Host punctuation holds the matching SYMBOL SHIFT chord (`.` is SYMBOL SHIFT and M, `,` is N, `"` is P, `'` is 7, `;` is O, `:` is Z, `-` is J, `=` is L, `+` is K, `/` is V, `?` is C, `*` is B, `@` is 2). Host Shift plus a digit is SYMBOL SHIFT and that digit (`!` `@` `#` `$` `%` `&` `'` `(` `)` `_`), not a CAPS chord. CAPS+digit edit keys stay on the dedicated host keys: Backspace is CAPS SHIFT and 0 (DELETE), Left/Down/Up/Right are CAPS SHIFT and 5/6/7/8, and Clear is CAPS SHIFT and 1 (EDIT). A host text character does not press a key. Letters and digits stay down until the host key comes up.
 
 ## Port `0xFE`
 

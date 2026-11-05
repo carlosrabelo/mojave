@@ -111,6 +111,15 @@ impl Cia6526 {
         }
     }
 
+    /// Driven pin levels: latch bits where DDR is output, high where input.
+    pub fn output_pins(&self, port: u8) -> u8 {
+        match port {
+            0 => self.pra | !self.ddra,
+            1 => self.prb | !self.ddrb,
+            _ => 0xFF,
+        }
+    }
+
     /// Count source for timer A (`0`) or timer B (`1`) when the control selects CNT.
     pub fn pulse_count(&mut self, which: u8) {
         match which {

@@ -1,6 +1,6 @@
 //! Commodore 64. 6510 port, banked ROMs, VIC-II, SID, two CIAs, and media slots.
 
-use crate::devices::c64::{CLOCK_HZ, FRAME_HZ, Map, SCREEN_HEIGHT, SCREEN_WIDTH, VicVideo};
+use crate::devices::c64::{Bridge, CLOCK_HZ, FRAME_HZ, Map, SCREEN_HEIGHT, SCREEN_WIDTH, VicVideo};
 use crate::{Cpu, M6502, Machine};
 
 /// PAL C64 with datasette and a `.d64` diskette shortcut.
@@ -10,6 +10,7 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine.set_frame_hz(FRAME_HZ);
     machine.set_screen_size(SCREEN_WIDTH, SCREEN_HEIGHT);
     let map = Map::new();
+    machine.set_keyboard(Bridge::new(map.keys()));
     machine.set_cassette(map.cassette());
     machine.set_diskette(map.diskette());
     machine.set_video(VicVideo::new(map.state()));
@@ -22,6 +23,34 @@ mod tests {
     use super::machine;
     use crate::devices::c64::{CLOCK_HZ, FRAME_HZ, SCREEN_HEIGHT, SCREEN_WIDTH};
     use crate::{Cpu, ScreenRegistry};
+
+    #[test]
+    fn a_host_a_sets_bit_2_at_dc01_when_column_1_is_selected() {
+        use crate::HostKey;
+
+        let mut built = machine();
+        let bus = built.bus();
+        // CIA 1: columns out, rows in.
+        bus.borrow_mut().write(0xDC02, 0xFF);
+        bus.borrow_mut().write(0xDC03, 0x00);
+        bus.borrow_mut().write(0xDC00, 0xFD); // select PA1
+        assert_eq!(bus.borrow_mut().read(0xDC01), 0xFF);
+        built.key_down(HostKey::A.id());
+        assert_eq!(bus.borrow_mut().read(0xDC01), 0xFB); // PB2 clear
+        built.key_up(HostKey::A.id());
+        assert_eq!(bus.borrow_mut().read(0xDC01), 0xFF);
+    }
+
+    #[test]
+    fn a_typed_character_does_not_press_a_key() {
+        let mut built = machine();
+        let bus = built.bus();
+        bus.borrow_mut().write(0xDC02, 0xFF);
+        bus.borrow_mut().write(0xDC03, 0x00);
+        bus.borrow_mut().write(0xDC00, 0x00);
+        built.typed_char('A');
+        assert_eq!(bus.borrow_mut().read(0xDC01), 0xFF);
+    }
 
     #[test]
     fn rom_keeps_a_loaded_byte_and_the_port_swaps_basic_for_ram() {

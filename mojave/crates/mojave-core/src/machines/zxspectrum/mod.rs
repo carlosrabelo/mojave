@@ -66,6 +66,37 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_of_steps_wakes_a_halted_cpu() {
+        use crate::Cpu;
+
+        let mut built = machine();
+        let bus = built.bus();
+        // LD SP,$8000; IM 1; EI; HALT. NOP at the IM 1 vector.
+        bus.borrow_mut()
+            .load(0x0000, &[0x31, 0x00, 0x80, 0xED, 0x56, 0xFB, 0x76]);
+        bus.borrow_mut().load(0x0038, &[0x00]);
+        for _ in 0..5 {
+            built.step();
+        }
+        // EI then HALT: interrupts arm after HALT, so one more step stays halted.
+        built.step();
+        assert!(built.cpu().halted());
+        let mut spent = 0u32;
+        while built.cpu().halted() && spent < crate::devices::zxspectrum::CYCLES_PER_FRAME + 64 {
+            spent = spent.saturating_add(built.step());
+        }
+        assert!(!built.cpu().halted());
+        let pc = built
+            .cpu()
+            .registers()
+            .into_iter()
+            .find(|r| r.name == "PC")
+            .map(|r| r.value)
+            .unwrap_or(0);
+        assert_eq!(pc, 0x0038);
+    }
+
+    #[test]
     fn a_vram_byte_paints_a_solid_cell_inside_the_paper() {
         use crate::ScreenRegistry;
 
@@ -119,18 +150,25 @@ mod tests {
     }
 
     #[test]
-    fn symbol_shift_and_p_hold_the_quote_legend() {
+    fn a_host_quote_holds_the_quote_legend() {
         use crate::HostKey;
 
         let mut built = machine();
+        built.key_down(HostKey::Shift.id());
+        built.key_down(HostKey::Quote.id());
+        // SYMBOL SHIFT + P; host Caps is suppressed for the punctuation chord.
+        assert_eq!(built.bus().borrow_mut().read_port(0x7FFE), 0xFD);
+        assert_eq!(built.bus().borrow_mut().read_port(0xDFFE), 0xFE);
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
+        built.key_up(HostKey::Quote.id());
+        built.key_up(HostKey::Shift.id());
         built.key_down(HostKey::Period.id());
+        assert_eq!(built.bus().borrow_mut().read_port(0x7FFE), 0xF9); // SS + M
+        built.key_up(HostKey::Period.id());
+        built.key_down(HostKey::Control.id());
         built.key_down(HostKey::P.id());
         assert_eq!(built.bus().borrow_mut().read_port(0x7FFE), 0xFD);
         assert_eq!(built.bus().borrow_mut().read_port(0xDFFE), 0xFE);
-        built.key_up(HostKey::Period.id());
-        built.key_up(HostKey::P.id());
-        assert_eq!(built.bus().borrow_mut().read_port(0x7FFE), 0xFF);
-        assert_eq!(built.bus().borrow_mut().read_port(0xDFFE), 0xFF);
     }
 
     #[test]
