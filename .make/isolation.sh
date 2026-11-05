@@ -44,7 +44,7 @@ family_of() {
     trs80m1l1 | trs80m1l2)
       printf '%s\n' trs80m1
       ;;
-    zx80 | zx81)
+    zx80 | zx81 | zxspectrum)
       printf '%s\n' sinclair
       ;;
   esac
@@ -52,7 +52,7 @@ family_of() {
 
 is_member() {
   case "$1:$2" in
-    trs80m1:trs80m1l1 | trs80m1:trs80m1l2 | sinclair:zx80 | sinclair:zx81)
+    trs80m1:trs80m1l1 | trs80m1:trs80m1l2 | sinclair:zx80 | sinclair:zx81 | sinclair:zxspectrum)
       return 0
       ;;
     *)

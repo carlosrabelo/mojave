@@ -25,6 +25,11 @@ impl Bridge {
         Self::new(keys)
     }
 
+    /// Drive `keys` for the ZX Spectrum. Same physical matrix as the ZX-80.
+    pub fn zxspectrum(keys: KeyMatrix) -> Self {
+        Self::new(keys)
+    }
+
     fn new(keys: KeyMatrix) -> Self {
         Self {
             keys,
