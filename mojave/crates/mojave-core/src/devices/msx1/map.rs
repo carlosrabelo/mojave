@@ -3,7 +3,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::devices::ay38910::Ay38910;
 use crate::devices::ppi8255::Ppi8255;
+use crate::devices::tms9918a::Tms9918a;
 use crate::{Cartridge, Device};
 
 const BIOS_SIZE: usize = 0x8000;
@@ -22,10 +24,15 @@ pub struct MapState {
     /// Length of the bound cartridge image when `cart_rom` was last filled (`0` = empty).
     mapped_len: usize,
     ppi: Ppi8255,
+    vdp: Tms9918a,
+    ay: Ay38910,
 }
 
 impl MapState {
     fn new(cart: Cartridge) -> Self {
+        let mut ay = Ay38910::new();
+        ay.set_port_input(0, 0xFF);
+        ay.set_port_input(1, 0xFF);
         Self {
             bios: vec![0xFF; BIOS_SIZE],
             ram: vec![0; RAM_SIZE],
@@ -33,6 +40,8 @@ impl MapState {
             cart_rom: Vec::new(),
             mapped_len: 0,
             ppi: Ppi8255::new(),
+            vdp: Tms9918a::new(),
+            ay,
         }
     }
 
@@ -61,6 +70,16 @@ impl MapState {
     /// PPI for ports and tests.
     pub fn ppi_mut(&mut self) -> &mut Ppi8255 {
         &mut self.ppi
+    }
+
+    /// TMS9918A for ports, video, and tests.
+    pub fn vdp_mut(&mut self) -> &mut Tms9918a {
+        &mut self.vdp
+    }
+
+    /// AY-3-8910 for ports and tests.
+    pub fn ay_mut(&mut self) -> &mut Ay38910 {
+        &mut self.ay
     }
 
     /// Install BIOS bytes starting at slot 0 address 0. Longer images are truncated.
@@ -184,14 +203,25 @@ impl Device for Map {
         }
     }
 
-    fn tick(&mut self, _cycles: u32) {}
+    fn tick(&mut self, cycles: u32) {
+        let mut state = self.state.borrow_mut();
+        state.ay.tick(cycles);
+    }
 
     fn reset(&mut self) {
         let mut state = self.state.borrow_mut();
         state.ram.fill(0);
         state.ppi.reset();
+        state.vdp.reset();
+        state.ay.reset();
+        state.ay.set_port_input(0, 0xFF);
+        state.ay.set_port_input(1, 0xFF);
         state.mapped_len = usize::MAX;
         state.sync_cartridge();
+    }
+
+    fn irq(&self) -> bool {
+        self.state.borrow().vdp.irq_pin()
     }
 }
 

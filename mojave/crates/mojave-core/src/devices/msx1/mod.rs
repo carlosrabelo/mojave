@@ -1,10 +1,12 @@
-//! MSX1 preset devices. Slots, PPI, and the CPU map.
+//! MSX1 preset devices. Slots, PPI, TMS9918A, AY, and the CPU map.
 
 mod map;
 mod ports;
+mod video;
 
 pub use map::Map;
-pub use ports::PpiPort;
+pub use ports::{AyPort, PpiPort, VdpPort};
+pub use video::MsxVideo;
 
 /// Guest CPU clock in hertz.
 pub const CLOCK_HZ: u32 = 3_579_545;
