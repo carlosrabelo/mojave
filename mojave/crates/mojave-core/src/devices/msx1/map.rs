@@ -6,7 +6,13 @@ use std::rc::Rc;
 use crate::devices::ay38910::Ay38910;
 use crate::devices::ppi8255::Ppi8255;
 use crate::devices::tms9918a::Tms9918a;
-use crate::{Cartridge, Device};
+use crate::{Cartridge, Cassette, Device};
+
+use super::keyboard::KeyMatrix;
+
+const CAS_MOTOR: u8 = 0x10;
+const CAS_WRITE: u8 = 0x20;
+const CAS_EAR: u8 = 0x80;
 
 const BIOS_SIZE: usize = 0x8000;
 const RAM_SIZE: usize = 0x1_0000;
@@ -26,6 +32,8 @@ pub struct MapState {
     ppi: Ppi8255,
     vdp: Tms9918a,
     ay: Ay38910,
+    keys: KeyMatrix,
+    tape: Cassette,
 }
 
 impl MapState {
@@ -42,6 +50,8 @@ impl MapState {
             ppi: Ppi8255::new(),
             vdp: Tms9918a::new(),
             ay,
+            keys: KeyMatrix::new(),
+            tape: Cassette::new(),
         }
     }
 
@@ -80,6 +90,36 @@ impl MapState {
     /// AY-3-8910 for ports and tests.
     pub fn ay_mut(&mut self) -> &mut Ay38910 {
         &mut self.ay
+    }
+
+    /// Keyboard matrix the host bridge drives.
+    pub fn keys(&self) -> KeyMatrix {
+        self.keys.clone()
+    }
+
+    /// Cassette the session media path drives.
+    pub fn cassette(&self) -> Cassette {
+        self.tape.clone()
+    }
+
+    /// Refresh PPI port B from the selected keyboard row and overlay EAR on port C.
+    pub fn sync_ppi_inputs(&mut self) {
+        let row = self.ppi.latch(2) & 0x0F;
+        self.ppi.set_input(1, self.keys.row_byte(row));
+        let mut port_c = self.ppi.latch(2);
+        if self.tape.ear() {
+            port_c |= CAS_EAR;
+        } else {
+            port_c &= !CAS_EAR;
+        }
+        self.ppi.set_input(2, port_c);
+    }
+
+    /// Drive cassette MIC from port C bit 5 after a PPI write.
+    pub fn sync_cassette_from_ppi(&mut self) {
+        let port_c = self.ppi.latch(2);
+        self.tape.write(u8::from(port_c & CAS_WRITE != 0));
+        let _motor_off = port_c & CAS_MOTOR != 0;
     }
 
     /// Install BIOS bytes starting at slot 0 address 0. Longer images are truncated.
@@ -170,6 +210,16 @@ impl Map {
         Rc::clone(&self.state)
     }
 
+    /// Shared keyboard matrix the host bridge drives.
+    pub fn keys(&self) -> KeyMatrix {
+        self.state.borrow().keys()
+    }
+
+    /// Shared cassette the session attach path drives.
+    pub fn cassette(&self) -> Cassette {
+        self.state.borrow().cassette()
+    }
+
     /// Install BIOS bytes into slot 0.
     pub fn load_bios(&self, bytes: &[u8]) {
         self.state.borrow_mut().load_bios(bytes);
@@ -206,6 +256,8 @@ impl Device for Map {
     fn tick(&mut self, cycles: u32) {
         let mut state = self.state.borrow_mut();
         state.ay.tick(cycles);
+        state.tape.tick(cycles);
+        state.sync_ppi_inputs();
     }
 
     fn reset(&mut self) {
@@ -216,8 +268,10 @@ impl Device for Map {
         state.ay.reset();
         state.ay.set_port_input(0, 0xFF);
         state.ay.set_port_input(1, 0xFF);
+        state.keys.clear();
         state.mapped_len = usize::MAX;
         state.sync_cartridge();
+        state.sync_ppi_inputs();
     }
 
     fn irq(&self) -> bool {

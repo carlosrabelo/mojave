@@ -3,7 +3,8 @@
 use std::rc::Rc;
 
 use crate::devices::msx1::{
-    AyPort, CLOCK_HZ, FRAME_HZ, Map, MsxVideo, PpiPort, SCREEN_HEIGHT, SCREEN_WIDTH, VdpPort,
+    AyPort, Bridge, CLOCK_HZ, FRAME_HZ, Map, MsxVideo, PpiPort, SCREEN_HEIGHT, SCREEN_WIDTH,
+    VdpPort,
 };
 use crate::{Cpu, Machine, Z80};
 
@@ -15,6 +16,10 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine.set_screen_size(SCREEN_WIDTH, SCREEN_HEIGHT);
     let map = Map::new();
     let state = map.state();
+    let tape = map.cassette();
+    tape.set_guest_cpu_clock_hz(CLOCK_HZ);
+    machine.set_keyboard(Bridge::new(map.keys()));
+    machine.set_cassette(tape);
     machine.set_cartridge(map.cartridge());
     machine.set_video(MsxVideo::new(Rc::clone(&state)));
     machine
@@ -109,5 +114,33 @@ mod tests {
         let _ = built.bus().borrow_mut().read_port(0x99);
         built.tick(0);
         assert!(!built.cpu().int_line());
+    }
+
+    #[test]
+    fn a_held_key_clears_its_bit_on_the_selected_row() {
+        use crate::HostKey;
+
+        let mut built = machine();
+        let bus = built.bus();
+        bus.borrow_mut().write_port(0xAB, 0x82);
+        bus.borrow_mut().write_port(0xAA, 0x00); // row 0
+        assert_eq!(bus.borrow_mut().read_port(0xA9), 0xFF);
+        built.key_down(HostKey::Digit0.id());
+        assert_eq!(bus.borrow_mut().read_port(0xA9) & 0x01, 0);
+        built.key_up(HostKey::Digit0.id());
+        assert_eq!(bus.borrow_mut().read_port(0xA9), 0xFF);
+    }
+
+    #[test]
+    fn cassette_write_bit_reaches_mic() {
+        let built = machine();
+        let bus = built.bus();
+        bus.borrow_mut().write_port(0xAB, 0x82);
+        bus.borrow_mut().write_port(0xAA, 0x20); // bit 5 = write high
+        assert!(built.cassette().unwrap().mic());
+        bus.borrow_mut().write_port(0xAA, 0x00);
+        assert!(!built.cassette().unwrap().mic());
+        // Idle EAR is high on port C bit 7.
+        assert_eq!(bus.borrow_mut().read_port(0xAA) & 0x80, 0x80);
     }
 }

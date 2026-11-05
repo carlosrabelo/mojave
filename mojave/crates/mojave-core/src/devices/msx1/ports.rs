@@ -22,11 +22,27 @@ impl PpiPort {
 
 impl PortDevice for PpiPort {
     fn read_port(&mut self, address: u16) -> u8 {
-        self.state.borrow_mut().ppi_mut().read(address & 3)
+        let mut state = self.state.borrow_mut();
+        state.sync_ppi_inputs();
+        // Port C high nibble stays an output in mode 0x82; overlay EAR on bit 7 for the tape path.
+        let value = state.ppi_mut().read(address & 3);
+        if address & 3 == 2 {
+            let mut port_c = value;
+            if state.cassette().ear() {
+                port_c |= 0x80;
+            } else {
+                port_c &= !0x80;
+            }
+            return port_c;
+        }
+        value
     }
 
     fn write_port(&mut self, address: u16, value: u8) {
-        self.state.borrow_mut().ppi_mut().write(address & 3, value);
+        let mut state = self.state.borrow_mut();
+        state.ppi_mut().write(address & 3, value);
+        state.sync_cassette_from_ppi();
+        state.sync_ppi_inputs();
     }
 }
 

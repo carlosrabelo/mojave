@@ -1,9 +1,11 @@
-//! MSX1 preset devices. Slots, PPI, TMS9918A, AY, and the CPU map.
+//! MSX1 preset devices. Slots, PPI, TMS9918A, AY, keyboard, and tape.
 
+mod keyboard;
 mod map;
 mod ports;
 mod video;
 
+pub use keyboard::{Bridge, KeyMatrix};
 pub use map::Map;
 pub use ports::{AyPort, PpiPort, VdpPort};
 pub use video::MsxVideo;

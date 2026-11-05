@@ -42,7 +42,8 @@ Mode 0. Ports `0xA8` (A), `0xA9` (B), `0xAA` (C), `0xAB` (control), low-byte dec
 | C bits 0–3 | Output | Keyboard row select (`0`–`10`). |
 | C bit 4 | Output | Cassette motor (`1` = off). |
 | C bit 5 | Output | Cassette write (MIC) level. |
-| C bits 6–7 | Output | Unused on this preset; latched and unread by the machine. |
+| C bit 6 | Output | Unused on this preset; latched only. |
+| C bit 7 | Input overlay | Cassette read (EAR). Idle is high. A port C read returns this bit from the transport even when the rest of port C is an output. |
 
 ## Keyboard
 
