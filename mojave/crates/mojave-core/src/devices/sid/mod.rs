@@ -94,6 +94,11 @@ impl Sid {
         self.pot_y = value;
     }
 
+    /// Envelope level for `voice` (0..2), 0–255.
+    pub fn envelope(&self, voice: usize) -> u8 {
+        self.voices.get(voice).map(|v| v.env).unwrap_or(0)
+    }
+
     /// Mixed sample: voices shaped by envelopes, scaled by volume, clamped to `i16`.
     pub fn sample(&self) -> i16 {
         let volume = i32::from(self.regs[0x18] & 0x0F);
@@ -416,5 +421,97 @@ mod tests {
         sid.tick(200);
         let second = sid.read(0x1B);
         assert_ne!(first, second);
+    }
+
+    /// `clock_hz / 1000` ticks per ms, so each envelope step is an exact table ratio.
+    const TABLE_CLOCK: u32 = 255_000;
+
+    fn ticks_for(ms: u32) -> u32 {
+        let period = (ms * (TABLE_CLOCK / 1000) / 255).max(1);
+        255 * period
+    }
+
+    #[test]
+    fn attack_follows_the_6581_millisecond_table() {
+        let mut sid = Sid::new();
+        sid.set_clock_hz(TABLE_CLOCK);
+        // Attack index 0 = 2 ms, decay/release unused until peak.
+        sid.write(0x05, 0x00);
+        sid.write(0x06, 0xF0);
+        sid.write(0x04, 0x01); // gate only
+        let attack_ticks = ticks_for(2);
+        sid.tick(attack_ticks - 1);
+        assert!(sid.envelope(0) < 0xFF);
+        sid.tick(1);
+        assert_eq!(sid.envelope(0), 0xFF);
+
+        // Attack index 1 = 8 ms is four times longer than 2 ms at this clock.
+        let mut slow = Sid::new();
+        slow.set_clock_hz(TABLE_CLOCK);
+        slow.write(0x05, 0x10);
+        slow.write(0x06, 0xF0);
+        slow.write(0x04, 0x01);
+        slow.tick(attack_ticks);
+        assert!(slow.envelope(0) < 0xFF);
+        slow.tick(ticks_for(8) - attack_ticks);
+        assert_eq!(slow.envelope(0), 0xFF);
+    }
+
+    #[test]
+    fn decay_and_release_follow_the_6581_millisecond_table() {
+        let mut sid = Sid::new();
+        sid.set_clock_hz(TABLE_CLOCK);
+        // Fast attack (2 ms), decay index 0 = 6 ms, sustain 0, release index 0 = 6 ms.
+        sid.write(0x05, 0x00);
+        sid.write(0x06, 0x00);
+        sid.write(0x04, 0x01);
+        sid.tick(ticks_for(2));
+        assert_eq!(sid.envelope(0), 0xFF);
+
+        let decay_ticks = ticks_for(6);
+        sid.tick(decay_ticks - 1);
+        assert!(sid.envelope(0) > 0);
+        sid.tick(1);
+        assert_eq!(sid.envelope(0), 0);
+        // Sustain holds at 0.
+        sid.tick(1_000);
+        assert_eq!(sid.envelope(0), 0);
+
+        // Re-gate with sustain mid-level, then release.
+        sid.write(0x06, 0x80); // sustain 8 → 136, release 6 ms
+        sid.write(0x04, 0x00);
+        sid.write(0x04, 0x01);
+        sid.tick(ticks_for(2) + ticks_for(6));
+        assert_eq!(sid.envelope(0), 8 * 17);
+        sid.tick(10_000);
+        assert_eq!(sid.envelope(0), 8 * 17);
+
+        sid.write(0x04, 0x00);
+        let from = u32::from(sid.envelope(0));
+        let release_period = (6 * (TABLE_CLOCK / 1000) / 255).max(1);
+        sid.tick(from * release_period - 1);
+        assert!(sid.envelope(0) > 0);
+        sid.tick(1);
+        assert_eq!(sid.envelope(0), 0);
+    }
+
+    #[test]
+    fn every_attack_index_scales_with_the_table() {
+        // Spot-check a mid and a long attack against the published ms list.
+        for &(index, ms) in &[(5u8, 56u32), (12u8, 1000u32)] {
+            let mut sid = Sid::new();
+            sid.set_clock_hz(TABLE_CLOCK);
+            sid.write(0x05, index << 4);
+            sid.write(0x06, 0xF0);
+            sid.write(0x04, 0x01);
+            sid.tick(ticks_for(ms) - 1);
+            assert!(
+                sid.envelope(0) < 0xFF,
+                "attack {index} peaked early at {}",
+                sid.envelope(0)
+            );
+            sid.tick(1);
+            assert_eq!(sid.envelope(0), 0xFF, "attack {index}");
+        }
     }
 }
