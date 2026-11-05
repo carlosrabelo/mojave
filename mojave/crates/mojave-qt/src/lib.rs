@@ -3,13 +3,18 @@
 //! The window opens on snow. A registry id replaces that snow with the machine.
 
 use std::io::Write;
+use std::path::Path;
 
 use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
 use mojave_core::{Cpu, HostKey, Machine, ScreenRegistry, SharedFramebuffer};
 use mojave_session::{
-    Clock, Contract, DEFAULT_FRAME_HZ, Registry, Roms, apply_load_bins_for, install_host_signals,
-    step_for_frame, take_host_break, take_host_quit,
+    Clock, Contract, DEFAULT_FRAME_HZ, Media, Registry, Roms, apply_load_bins_for,
+    install_host_signals, step_for_frame, take_host_break, take_host_quit,
 };
+
+mod media;
+
+pub use media::{attach_image, eject_image};
 
 #[allow(dead_code)]
 #[cxx::bridge(namespace = "mojave_qt")]
@@ -103,6 +108,7 @@ struct Host {
     screens: ScreenRegistry,
     screen: SharedFramebuffer,
     machine: Option<Machine<Box<dyn Cpu>>>,
+    media: Media,
     clock: Clock,
     ids: Vec<String>,
     registry: Registry,
@@ -119,6 +125,7 @@ impl Host {
             screens,
             screen,
             machine: None,
+            media: Media::empty(),
             clock: Clock::new(0),
             ids,
             registry,
@@ -221,7 +228,18 @@ impl Host {
         self.screen = screen;
         self.clock = Clock::new(contract.guest_cpu_clock_hz);
         self.clock.reset();
+        self.media = Media::for_preset(contract.id);
         self.machine = Some(machine);
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn attach_media(&mut self, slot: &str, path: &Path) -> Result<(), mojave_session::MediaError> {
+        attach_image(&mut self.media, slot, path)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn eject_media(&mut self, slot: &str) -> Result<(), mojave_session::MediaError> {
+        eject_image(&mut self.media, slot)
     }
 
     fn load_bins(
@@ -531,6 +549,31 @@ mod tests {
         assert_eq!(bus.read(0x0000), 0xAA);
         assert_eq!(bus.read(0x0001), 0xBB);
         let _removed = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn attach_then_eject_goes_through_the_session_media_api() {
+        use mojave_session::MediaApi;
+
+        let path = std::env::temp_dir().join(format!("mojave-qt-tape-{}", std::process::id()));
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"MJCS");
+        bytes.push(1);
+        bytes.extend_from_slice(&[0, 0, 0]);
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&1000u32.to_le_bytes());
+        std::fs::write(&path, &bytes).unwrap();
+        let contract = Registry::builtin().lookup("zx80").copied().unwrap();
+        let mut host = Host::open(Registry::builtin());
+        host.install(contract);
+        host.attach_media("cassette", &path).unwrap();
+        assert_eq!(
+            host.media.slot_state("cassette").unwrap().path.as_ref(),
+            Some(&path)
+        );
+        host.eject_media("cassette").unwrap();
+        assert!(host.media.slot_state("cassette").unwrap().path.is_none());
+        let _ = std::fs::remove_file(path);
     }
 
     fn one_window() -> MutexGuard<'static, ()> {

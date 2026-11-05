@@ -4,10 +4,12 @@
 
 mod args;
 mod keys;
+mod media;
 mod present;
 mod upload;
 
 pub use args::run;
+pub use media::{attach_image, eject_image};
 
 #[cfg(test)]
 mod tests {

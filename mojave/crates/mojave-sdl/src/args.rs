@@ -4,7 +4,7 @@ use std::io::Write;
 
 use mojave_core::framebuffer::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
 use mojave_core::{Cpu, Machine, ScreenRegistry};
-use mojave_session::{Registry, Roms, apply_load_bins_for};
+use mojave_session::{Media, Registry, Roms, apply_load_bins_for};
 
 use crate::present::{Limit, Shown, show};
 
@@ -83,6 +83,8 @@ pub(crate) fn run_session(
     };
     let mut machine = contract.machine();
     machine.set_guest_cpu_clock_hz(contract.guest_cpu_clock_hz);
+    // Bound images for this preset. Transport tasks feed devices from here.
+    let _media = Media::for_preset(contract.id);
     let specs: Vec<&str> = options.loads.iter().map(String::as_str).collect();
     let roms = match Roms::from_process() {
         Ok(roms) => roms,

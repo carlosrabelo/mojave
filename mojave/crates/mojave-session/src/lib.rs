@@ -7,6 +7,7 @@ mod config;
 mod frame;
 mod host;
 mod load;
+mod media;
 mod presets;
 mod registry;
 mod session;
@@ -19,5 +20,6 @@ pub use load::{
     LoadAt, LoadBin, LoadError, apply_load_bins, apply_load_bins_for, apply_load_bins_with,
     parse_load_bin, resolve_load_at,
 };
+pub use media::{Media, MediaApi, MediaError, SlotDesc, SlotKind, SlotState, slots_for};
 pub use registry::{AddressRange, Contract, Registry};
 pub use session::{Loads, SessionError, run_loaded, run_until_halt};
