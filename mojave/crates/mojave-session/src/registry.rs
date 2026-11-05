@@ -65,6 +65,7 @@ impl Registry {
             crate::presets::zxspectrum(),
             crate::presets::c64(),
             crate::presets::nes(),
+            crate::presets::sms(),
         ])
     }
 

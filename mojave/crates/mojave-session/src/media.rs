@@ -114,7 +114,7 @@ pub fn slots_for(id: &str) -> &'static [SlotDesc] {
     match id {
         "trs80m1l1" | "trs80m1l2" | "zx80" | "zx81" | "zxspectrum" => &[CASSETTE],
         "trs80m3" | "c64" => &[CASSETTE, DISKETTE],
-        "nes" => &[CARTRIDGE],
+        "nes" | "sms" => &[CARTRIDGE],
         _ => &[],
     }
 }
@@ -132,6 +132,7 @@ struct BoundSlot {
 
 /// Bound images for every slot on one running preset.
 pub struct Media {
+    preset_id: Option<String>,
     slots: Vec<BoundSlot>,
     cassette: Option<Cassette>,
     diskette: Option<Diskette>,
@@ -142,6 +143,7 @@ impl Media {
     /// Empty media: every attach and eject names an unknown slot.
     pub fn empty() -> Self {
         Self {
+            preset_id: None,
             slots: Vec::new(),
             cassette: None,
             diskette: None,
@@ -151,12 +153,15 @@ impl Media {
 
     /// Slots for the preset id in `contract_id`.
     pub fn for_preset(contract_id: &str) -> Self {
-        Self::with_slots(slots_for(contract_id))
+        let mut media = Self::with_slots(slots_for(contract_id));
+        media.preset_id = Some(contract_id.to_string());
+        media
     }
 
     /// Media owning exactly `slots`. Used by machines that add a cartridge later.
     pub fn with_slots(slots: &[SlotDesc]) -> Self {
         Self {
+            preset_id: None,
             slots: slots
                 .iter()
                 .copied()
@@ -290,7 +295,7 @@ impl MediaApi for Media {
             path: path.to_path_buf(),
             source,
         })?;
-        validate(kind, path, &bytes)?;
+        validate(kind, path, &bytes, self.preset_id.as_deref())?;
         if kind == SlotKind::Cassette
             && let Some(tape) = &self.cassette
         {
@@ -346,11 +351,16 @@ impl MediaApi for Media {
     }
 }
 
-fn validate(kind: SlotKind, path: &Path, bytes: &[u8]) -> Result<(), MediaError> {
+fn validate(
+    kind: SlotKind,
+    path: &Path,
+    bytes: &[u8],
+    preset_id: Option<&str>,
+) -> Result<(), MediaError> {
     match kind {
         SlotKind::Cassette => validate_cassette(bytes),
         SlotKind::Diskette => validate_diskette(path, bytes),
-        SlotKind::Cartridge => validate_cartridge(path, bytes),
+        SlotKind::Cartridge => validate_cartridge(path, bytes, preset_id),
     }
 }
 
@@ -399,11 +409,18 @@ fn validate_diskette(path: &Path, bytes: &[u8]) -> Result<(), MediaError> {
     }
 }
 
-fn validate_cartridge(path: &Path, bytes: &[u8]) -> Result<(), MediaError> {
+fn validate_cartridge(
+    path: &Path,
+    bytes: &[u8],
+    preset_id: Option<&str>,
+) -> Result<(), MediaError> {
     match extension(path).as_str() {
         "nes" => validate_ines(bytes),
         "rom" => {
             if bytes.is_empty() {
+                return Err(MediaError::InvalidImage("rom".into()));
+            }
+            if preset_id == Some("sms") && bytes.len() != 32_768 && bytes.len() != 49_152 {
                 return Err(MediaError::InvalidImage("rom".into()));
             }
             Ok(())
@@ -488,6 +505,7 @@ mod tests {
         assert_eq!(slots_for("nes").len(), 1);
         assert_eq!(slots_for("nes")[0].name, "cartridge");
         assert_eq!(slots_for("nes")[0].kind, SlotKind::Cartridge);
+        assert_eq!(slots_for("sms"), slots_for("nes"));
     }
 
     #[test]
