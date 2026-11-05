@@ -1,8 +1,12 @@
-//! Sega Master System preset devices. Work RAM, unpaged cartridge, and later I/O.
+//! Sega Master System preset devices. Work RAM, cartridge, VDP, and PSG.
 
 mod map;
+mod ports;
+mod video;
 
 pub use map::Map;
+pub use ports::{PsgPort, VdpPort};
+pub use video::SmsVideo;
 
 /// Guest CPU clock in hertz (NTSC).
 pub const CLOCK_HZ: u32 = 3_579_545;

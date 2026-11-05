@@ -1,21 +1,25 @@
-//! 8 KiB work RAM and an unpaged 32 KiB or 48 KiB cartridge window.
+//! 8 KiB work RAM, unpaged cartridge, VDP, and PSG behind one CPU map.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::devices::sms_vdp::SmsVdp;
+use crate::devices::sn76489::Sn76489;
 use crate::{Cartridge, Device};
 
 const RAM_SIZE: usize = 0x2000;
 const ROM_32K: usize = 0x8000;
 const ROM_48K: usize = 0xC000;
 
-/// Shared map state. The map device and later video/audio share this.
+/// Shared map state. The map device, ports, and video share this.
 pub struct MapState {
     ram: [u8; RAM_SIZE],
     cart: Cartridge,
     rom: Vec<u8>,
     /// Length of the bound image when `rom` was last filled (`0` = empty).
     mapped_len: usize,
+    vdp: SmsVdp,
+    psg: Sn76489,
 }
 
 impl MapState {
@@ -25,6 +29,8 @@ impl MapState {
             cart,
             rom: Vec::new(),
             mapped_len: 0,
+            vdp: SmsVdp::new(),
+            psg: Sn76489::new(),
         }
     }
 
@@ -69,16 +75,26 @@ impl MapState {
             self.ram[usize::from(address) & (RAM_SIZE - 1)] = value;
         }
     }
+
+    /// VDP for ports, video, and tests.
+    pub fn vdp_mut(&mut self) -> &mut SmsVdp {
+        &mut self.vdp
+    }
+
+    /// PSG for ports and tests.
+    pub fn psg_mut(&mut self) -> &mut Sn76489 {
+        &mut self.psg
+    }
 }
 
-/// CPU map over work RAM and an unpaged cartridge.
+/// CPU map over work RAM, cartridge, VDP, and PSG.
 #[derive(Clone)]
 pub struct Map {
     state: Rc<RefCell<MapState>>,
 }
 
 impl Map {
-    /// Empty RAM and an empty cartridge slot.
+    /// Empty RAM, empty cartridge, idle VDP and PSG.
     pub fn new() -> Self {
         let cart = Cartridge::new();
         Self {
@@ -91,7 +107,7 @@ impl Map {
         self.state.borrow().cart.clone()
     }
 
-    /// Shared state for later video and tests.
+    /// Shared state for ports, video, and tests.
     pub fn state(&self) -> Rc<RefCell<MapState>> {
         Rc::clone(&self.state)
     }
@@ -112,11 +128,23 @@ impl Device for Map {
         self.state.borrow_mut().cpu_write(address, value);
     }
 
+    fn tick(&mut self, cycles: u32) {
+        let mut state = self.state.borrow_mut();
+        state.vdp.tick(cycles);
+        state.psg.tick(cycles);
+    }
+
     fn reset(&mut self) {
         let mut state = self.state.borrow_mut();
         state.ram.fill(0);
+        state.vdp.reset();
+        state.psg.reset();
         state.mapped_len = usize::MAX;
         state.sync_cartridge();
+    }
+
+    fn irq(&self) -> bool {
+        self.state.borrow().vdp.irq()
     }
 }
 
