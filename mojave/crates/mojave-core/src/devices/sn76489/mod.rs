@@ -1,9 +1,11 @@
-//! SN76489 (Master System PSG). Latch protocol, tone counters, and mixed sample.
+//! SN76489 (Master System PSG). Latch protocol, tone, noise, and mixed sample.
 
 use crate::Device;
 
 const TONE_DIVIDER: u32 = 16;
 const CHANNELS: usize = 4;
+const NOISE_RESET: u16 = 0x8000;
+const NOISE_WHITE: u8 = 0x04;
 
 /// Master System SN76489. Write-only; reads return `0xFF`.
 #[derive(Clone)]
@@ -11,6 +13,8 @@ pub struct Sn76489 {
     periods: [u16; 3],
     attenuations: [u8; CHANNELS],
     noise_control: u8,
+    noise_shift: u16,
+    noise_counter: u16,
     tone_out: [bool; 3],
     counters: [u16; 3],
     latch_channel: usize,
@@ -19,12 +23,14 @@ pub struct Sn76489 {
 }
 
 impl Sn76489 {
-    /// All channels silent, periods 0, latch on channel 0 tone.
+    /// All channels silent, periods 0, noise shift `0x8000`.
     pub fn new() -> Self {
         Self {
             periods: [0; 3],
             attenuations: [0xF; CHANNELS],
             noise_control: 0,
+            noise_shift: NOISE_RESET,
+            noise_counter: 0x10,
             tone_out: [false; 3],
             counters: [1; 3],
             latch_channel: 0,
@@ -43,9 +49,14 @@ impl Sn76489 {
         self.attenuations.get(channel).copied().unwrap_or(0xF) & 0x0F
     }
 
-    /// Latched noise control (low 3 bits). Wired in the noise task.
+    /// Latched noise control (low 3 bits).
     pub fn noise_control(&self) -> u8 {
         self.noise_control & 0x07
+    }
+
+    /// Current 16-bit noise shift register.
+    pub fn noise_shift(&self) -> u16 {
+        self.noise_shift
     }
 
     /// Square polarity for tone channel `0..2`.
@@ -59,9 +70,21 @@ impl Sn76489 {
         for channel in 0..3 {
             sum += channel_step(self.tone_out[channel], self.attenuations[channel]);
         }
-        // Noise stays silent until the shift-register task.
-        sum += channel_step(false, self.attenuations[3]);
+        let noise_out = self.noise_shift & 1 != 0;
+        sum += channel_step(noise_out, self.attenuations[3]);
         sum.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+    }
+
+    fn noise_rate(&self) -> u16 {
+        match self.noise_control & 0x03 {
+            0 => 0x10,
+            1 => 0x20,
+            2 => 0x40,
+            _ => {
+                let period = self.periods[2] & 0x3FF;
+                if period == 0 { 1 } else { period }
+            }
+        }
     }
 
     fn write_byte(&mut self, value: u8) {
@@ -76,11 +99,23 @@ impl Sn76489 {
                 *period = (*period & 0x3F0) | u16::from(payload);
             } else {
                 self.noise_control = payload & 0x07;
+                self.noise_shift = NOISE_RESET;
+                self.noise_counter = self.noise_rate();
             }
         } else if self.latch_channel < 3 {
             let period = &mut self.periods[self.latch_channel];
             *period = (*period & 0x00F) | (u16::from(value & 0x3F) << 4);
         }
+    }
+
+    fn shift_noise(&mut self) {
+        let bit0 = self.noise_shift & 1;
+        let feedback = if self.noise_control & NOISE_WHITE != 0 {
+            bit0 ^ ((self.noise_shift >> 3) & 1)
+        } else {
+            bit0
+        };
+        self.noise_shift = (self.noise_shift >> 1) | (feedback << 15);
     }
 
     fn tone_clock(&mut self) {
@@ -93,6 +128,14 @@ impl Sn76489 {
                 self.counters[channel] = if period == 0 { 1 } else { period };
                 self.tone_out[channel] = !self.tone_out[channel];
             }
+        }
+
+        if self.noise_counter > 0 {
+            self.noise_counter -= 1;
+        }
+        if self.noise_counter == 0 {
+            self.shift_noise();
+            self.noise_counter = self.noise_rate();
         }
     }
 }
@@ -140,7 +183,11 @@ fn channel_step(output: bool, attenuation: u8) -> i32 {
 mod tests {
     use crate::Device;
 
-    use super::Sn76489;
+    use super::{NOISE_RESET, Sn76489, TONE_DIVIDER};
+
+    fn ticks_for_noise_steps(steps: u32, rate: u16) -> u32 {
+        steps * u32::from(rate) * TONE_DIVIDER
+    }
 
     #[test]
     fn a_tone_latch_then_high_byte_reads_back_as_the_ten_bit_period() {
@@ -175,6 +222,38 @@ mod tests {
         psg.reset();
         assert_eq!(psg.tone_period(0), 0);
         assert_eq!(psg.attenuation(0), 0xF);
+        assert_eq!(psg.noise_shift(), NOISE_RESET);
         assert_eq!(psg.sample(), 0);
+    }
+
+    #[test]
+    fn white_noise_changes_the_shift_register() {
+        let mut psg = Sn76489::new();
+        psg.write(0, 0xE4); // channel 3 data: white, rate 0x10
+        assert_eq!(psg.noise_shift(), NOISE_RESET);
+        psg.tick(ticks_for_noise_steps(1, 0x10));
+        assert_ne!(psg.noise_shift(), NOISE_RESET);
+        assert_eq!(psg.noise_shift(), 0x4000);
+    }
+
+    #[test]
+    fn periodic_noise_rotates_bit_0() {
+        let mut psg = Sn76489::new();
+        psg.write(0, 0xE0); // channel 3 data: periodic, rate 0x10
+        // 15 shifts: 0x8000 → 0x0001; the next feeds bit 0 back to bit 15.
+        psg.tick(ticks_for_noise_steps(15, 0x10));
+        assert_eq!(psg.noise_shift(), 0x0001);
+        psg.tick(ticks_for_noise_steps(1, 0x10));
+        assert_eq!(psg.noise_shift(), NOISE_RESET);
+    }
+
+    #[test]
+    fn noise_rate_three_follows_tone_channel_two_period() {
+        let mut psg = Sn76489::new();
+        psg.write(0, 0xC2); // channel 2 period low 2
+        psg.write(0, 0x00); // high 0 → period 2
+        psg.write(0, 0xE3); // noise: periodic, rate = tone 2
+        psg.tick(ticks_for_noise_steps(1, 2));
+        assert_eq!(psg.noise_shift(), 0x4000);
     }
 }
