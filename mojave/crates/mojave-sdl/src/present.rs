@@ -55,6 +55,7 @@ pub(crate) fn show(
         .position_centered()
         .build()
         .map_err(|err| err.to_string())?;
+    video.text_input().start();
     let mut canvas = window
         .into_canvas()
         .software()

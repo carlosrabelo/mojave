@@ -1,18 +1,12 @@
 //! Model III keyboard matrix. Eight rows. CONTROL and CAPS LOCK are live bits.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::{Device, HostKey, Keyboard};
 
 /// Bits that exist on each row. Row 3 is X Y Z. Row 7 has both shifts through F3.
 const LIVE: [u8; 8] = [0xFF, 0xFF, 0xFF, 0x07, 0xFF, 0xFF, 0xFF, 0x7F];
-
-struct Chord {
-    rows: [u8; 8],
-    unseen: u8,
-}
 
 struct Rows {
     /// Keys the host is holding.
@@ -25,7 +19,6 @@ struct Rows {
     host_down: [bool; 64],
     /// The guest saw a key and is waiting for the matrix to read clear.
     awaiting_release: bool,
-    typed: VecDeque<Chord>,
 }
 
 /// Stores which keys are down. A read ORs every selected row.
@@ -44,7 +37,6 @@ impl KeyMatrix {
                 seen: [0; 8],
                 host_down: [false; 64],
                 awaiting_release: false,
-                typed: VecDeque::new(),
             })),
         }
     }
@@ -185,118 +177,7 @@ impl Keyboard for KeyMatrix {
     }
 
     fn typed_char(&mut self, ch: char) {
-        let Some(chord) = chord(ch) else {
-            return;
-        };
-        self.rows.borrow_mut().typed.push_back(chord);
-    }
-}
-
-/// `@` is the `@` key. `"` is SHIFT and `2`. A lowercase letter leaves SHIFT up.
-/// Either shift key is a modifier. CONTROL is a modifier chord.
-fn chord(ch: char) -> Option<Chord> {
-    let (key, shift, control) = legend(ch)?;
-    let (row, bit) = place(key);
-    let mut rows = [0u8; 8];
-    rows[usize::from(row)] |= 1u8 << bit;
-    if shift {
-        rows[7] |= 0x01;
-    }
-    if control {
-        rows[7] |= 0x04;
-    }
-    let mut unseen = 0;
-    for (index, bits) in rows.iter().enumerate() {
-        if *bits != 0 {
-            unseen |= 1u8 << index;
-        }
-    }
-    Some(Chord { rows, unseen })
-}
-
-fn legend(ch: char) -> Option<(HostKey, bool, bool)> {
-    if ('\u{01}'..='\u{1A}').contains(&ch) {
-        return Some((letter((b'A' + (ch as u8 - 1)) as char), false, true));
-    }
-    if ch.is_ascii_alphabetic() {
-        return Some((letter(ch.to_ascii_uppercase()), false, false));
-    }
-    if ch.is_ascii_digit() {
-        return Some((digit(ch), false, false));
-    }
-    Some(match ch {
-        '@' => (HostKey::At, false, false),
-        '`' => (HostKey::At, true, false),
-        ':' => (HostKey::Colon, false, false),
-        ';' => (HostKey::Semicolon, false, false),
-        ',' => (HostKey::Comma, false, false),
-        '-' => (HostKey::Minus, false, false),
-        '.' => (HostKey::Period, false, false),
-        '/' => (HostKey::Slash, false, false),
-        '*' => (HostKey::Colon, true, false),
-        '+' => (HostKey::Semicolon, true, false),
-        '<' => (HostKey::Comma, true, false),
-        '=' => (HostKey::Minus, true, false),
-        '>' => (HostKey::Period, true, false),
-        '?' => (HostKey::Slash, true, false),
-        '!' => (HostKey::Digit1, true, false),
-        '"' => (HostKey::Digit2, true, false),
-        '#' => (HostKey::Digit3, true, false),
-        '$' => (HostKey::Digit4, true, false),
-        '%' => (HostKey::Digit5, true, false),
-        '&' => (HostKey::Digit6, true, false),
-        '\'' => (HostKey::Digit7, true, false),
-        '(' => (HostKey::Digit8, true, false),
-        ')' => (HostKey::Digit9, true, false),
-        ' ' => (HostKey::Space, false, false),
-        '\r' | '\n' => (HostKey::Enter, false, false),
-        _ => return None,
-    })
-}
-
-fn letter(ch: char) -> HostKey {
-    match ch {
-        'A' => HostKey::A,
-        'B' => HostKey::B,
-        'C' => HostKey::C,
-        'D' => HostKey::D,
-        'E' => HostKey::E,
-        'F' => HostKey::F,
-        'G' => HostKey::G,
-        'H' => HostKey::H,
-        'I' => HostKey::I,
-        'J' => HostKey::J,
-        'K' => HostKey::K,
-        'L' => HostKey::L,
-        'M' => HostKey::M,
-        'N' => HostKey::N,
-        'O' => HostKey::O,
-        'P' => HostKey::P,
-        'Q' => HostKey::Q,
-        'R' => HostKey::R,
-        'S' => HostKey::S,
-        'T' => HostKey::T,
-        'U' => HostKey::U,
-        'V' => HostKey::V,
-        'W' => HostKey::W,
-        'X' => HostKey::X,
-        'Y' => HostKey::Y,
-        _ => HostKey::Z,
-    }
-}
-
-fn digit(ch: char) -> HostKey {
-    match ch {
-        '0' => HostKey::Digit0,
-        '1' => HostKey::Digit1,
-        '2' => HostKey::Digit2,
-        '3' => HostKey::Digit3,
-        '4' => HostKey::Digit4,
-        '5' => HostKey::Digit5,
-        '6' => HostKey::Digit6,
-        '7' => HostKey::Digit7,
-        '8' => HostKey::Digit8,
-        _ => HostKey::Digit9,
+        let _ = ch;
     }
 }
 
@@ -310,14 +191,10 @@ impl Device for KeyMatrix {
     fn read(&mut self, address: u16) -> u8 {
         let select = address as u8;
         let mut rows = self.rows.borrow_mut();
-        let typed = rows.typed.front().map(|chord| chord.rows);
         let mut value = 0;
         for row in 0..8 {
             if (select & (1 << row)) != 0 {
                 value |= rows.held[row] | rows.pending[row];
-                if let Some(typed) = typed {
-                    value |= typed[row];
-                }
             }
         }
         // A tap stays visible on all-rows probes until a single-row scan.
@@ -328,9 +205,6 @@ impl Device for KeyMatrix {
             for row in 0..8 {
                 if (select & (1 << row)) != 0 {
                     value |= rows.held[row];
-                    if let Some(typed) = typed {
-                        value |= typed[row];
-                    }
                 }
             }
             if value == 0 {
@@ -345,13 +219,6 @@ impl Device for KeyMatrix {
             if shown != 0 {
                 rows.awaiting_release = true;
             }
-            let scanned = rows.typed.front_mut().is_some_and(|chord| {
-                chord.unseen &= !select;
-                chord.unseen == 0
-            });
-            if scanned {
-                rows.typed.pop_front();
-            }
         }
         value
     }
@@ -365,7 +232,6 @@ impl Device for KeyMatrix {
         rows.seen = [0; 8];
         rows.host_down = [false; 64];
         rows.awaiting_release = false;
-        rows.typed.clear();
     }
 
     fn is_read_only(&self) -> bool {
@@ -429,40 +295,26 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_at_is_unshifted_and_a_quote_holds_shift_until_both_rows_are_read() {
+    fn a_typed_quote_leaves_shift_and_2_held() {
         let mut keys = KeyMatrix::new();
         let mut bus = Bus::new();
         bus.attach_memory(0x3800, 0x3C00, keys.clone()).unwrap();
+        keys.typed_char('"');
         keys.typed_char('@');
-        assert_eq!(bus.read(0x3880), 0);
-        assert_eq!(bus.read(0x3801), 0x01);
+        keys.typed_char('\u{01}');
         assert_eq!(bus.read(0x3801), 0);
-
+        assert_eq!(bus.read(0x3810), 0);
+        assert_eq!(bus.read(0x3880), 0);
+        assert!(!keys.accepts_text_char('"'));
+        keys.key_down(HostKey::Shift.id());
+        keys.key_down(HostKey::Digit2.id());
         keys.typed_char('"');
         assert_eq!(bus.read(0x3810), 0x04);
         assert_eq!(bus.read(0x3880), 0x01);
+        keys.key_up(HostKey::Digit2.id());
+        keys.key_up(HostKey::Shift.id());
         assert_eq!(bus.read(0x3810), 0);
         assert_eq!(bus.read(0x3880), 0);
-
-        keys.typed_char('a');
-        assert_eq!(bus.read(0x3880), 0);
-        assert_eq!(bus.read(0x3801), 0x02);
-        assert_eq!(bus.read(0x3801), 0);
-
-        keys.typed_char('\u{01}');
-        assert_eq!(bus.read(0x3801), 0x02);
-        assert_eq!(bus.read(0x3880), 0x04);
-        assert_eq!(bus.read(0x3801), 0);
-        assert_eq!(bus.read(0x3880), 0);
-
-        keys.key_down(HostKey::RightShift.id());
-        keys.key_down(HostKey::A.id());
-        assert_eq!(bus.read(0x3880), 0x02);
-        assert_eq!(bus.read(0x3801), 0x02);
-        keys.key_up(HostKey::RightShift.id());
-        keys.key_up(HostKey::A.id());
-        Device::reset(&mut keys);
-        assert_eq!(bus.read(0x3801), 0);
     }
 
     #[test]

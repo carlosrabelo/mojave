@@ -62,7 +62,7 @@ A read of `0x3800 | (1 << row)` returns a byte with a bit set where that key is 
 | `0x3840` | ENTER CLEAR BREAK Up Down Left Right SPACE |
 | `0x3880` | left SHIFT, right SHIFT, CONTROL, CAPS LOCK, F1, F2, F3, unused (reads 0) |
 
-CAPS LOCK is a momentary key bit, not a software toggle. Host bridges and host-layout typing use the same three steps as Model I, against this matrix. Either shift key is a modifier. CONTROL is a modifier chord. CAPS LOCK is reported while the key is down. Escape and Pause set BREAK. Host Ctrl+C holds that same key until `C` comes up. A tap that ends before the guest scans the row still reads as down on all-rows probes until the following read of that single row.
+CAPS LOCK is a momentary key bit, not a software toggle. Either shift key is a modifier. CONTROL is a modifier chord. CAPS LOCK is reported while the key is down. Escape and Pause set BREAK. Host Ctrl+C holds that same key until `C` comes up. A tap that ends before the guest scans the row still reads as down on all-rows probes until the following read of that single row. A host text character does not press a key. A symbol is the chord those physical keys already form, the same positions as Model I. `"` is SHIFT and `2`.
 
 ## Clock and interrupt
 

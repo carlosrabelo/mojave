@@ -191,7 +191,10 @@ impl Host {
         let Some(ch) = char::from_u32(ch) else {
             return;
         };
-        if let Some(machine) = &mut self.machine {
+        let Some(machine) = &mut self.machine else {
+            return;
+        };
+        if machine.accepts_text_char(ch) {
             machine.typed_char(ch);
         }
     }
@@ -634,6 +637,18 @@ mod tests {
         assert_eq!(bus.borrow_mut().read_port(0xFEFE), 0xFD);
         host.key_up(super::host_key_from_qt(0x5A));
         assert_eq!(bus.borrow_mut().read_port(0xFEFE), 0xFF);
+    }
+
+    #[test]
+    fn a_typed_quote_does_not_press_a_zx81_key() {
+        let mut host = Host::open(Registry::builtin());
+        assert!(host.start_machine("zx81"));
+        host.typed_char(u32::from('a'));
+        host.typed_char(u32::from('"'));
+        host.typed_char(u32::from(';'));
+        let bus = host.machine.as_ref().unwrap().bus();
+        assert_eq!(bus.borrow_mut().read_port(0xFEFE), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0xDFFE), 0xFF);
     }
 
     #[test]

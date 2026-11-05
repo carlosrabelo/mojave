@@ -49,6 +49,15 @@ pub trait Keyboard {
 
     /// The host produced the character `ch`.
     fn typed_char(&mut self, ch: char);
+
+    /// Whether a host text event should call [`Self::typed_char`] for `ch`.
+    ///
+    /// Defaults to false. A text event then does not press a key. A keyboard
+    /// that wants the character opts in.
+    fn accepts_text_char(&self, ch: char) -> bool {
+        let _ = ch;
+        false
+    }
 }
 
 #[cfg(test)]

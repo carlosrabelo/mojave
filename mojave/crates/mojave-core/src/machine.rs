@@ -197,6 +197,13 @@ impl<C: Cpu> Machine<C> {
         }
     }
 
+    /// Whether a host text event should call [`Self::typed_char`] for `ch`.
+    pub fn accepts_text_char(&self, ch: char) -> bool {
+        self.keyboard
+            .as_ref()
+            .is_some_and(|keyboard| keyboard.borrow().accepts_text_char(ch))
+    }
+
     /// Stored guest clock in hertz. `0` means the host must not pace.
     pub fn guest_cpu_clock_hz(&self) -> u32 {
         self.guest_cpu_clock_hz

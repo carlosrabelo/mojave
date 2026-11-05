@@ -53,6 +53,16 @@ pub(crate) fn take_event<C: Cpu>(machine: Option<&mut Machine<C>>, event: &Event
             }
             false
         }
+        Event::TextInput { text, .. } => {
+            if let Some(machine) = machine {
+                for ch in text.chars() {
+                    if machine.accepts_text_char(ch) {
+                        machine.typed_char(ch);
+                    }
+                }
+            }
+            false
+        }
         Event::KeyDown {
             scancode: Some(code),
             ..
@@ -197,6 +207,10 @@ mod tests {
         fn typed_char(&mut self, ch: char) {
             self.edges.borrow_mut().push(Edge::Char(ch));
         }
+
+        fn accepts_text_char(&self, ch: char) -> bool {
+            matches!(ch, '"' | ',')
+        }
     }
 
     fn machine(edges: Rc<RefCell<Vec<Edge>>>, resets: Rc<Cell<u32>>) -> Machine<Idle> {
@@ -238,15 +252,32 @@ mod tests {
             repeat: false,
         };
         assert!(!take_event(Some(&mut machine), &up));
-        let text = Event::TextInput {
+        let letter = Event::TextInput {
             timestamp: 0,
             window_id: 0,
             text: "A".to_string(),
         };
-        assert!(!take_event(Some(&mut machine), &text));
+        assert!(!take_event(Some(&mut machine), &letter));
+        let quote = Event::TextInput {
+            timestamp: 0,
+            window_id: 0,
+            text: "\"".to_string(),
+        };
+        assert!(!take_event(Some(&mut machine), &quote));
+        let comma = Event::TextInput {
+            timestamp: 0,
+            window_id: 0,
+            text: ",".to_string(),
+        };
+        assert!(!take_event(Some(&mut machine), &comma));
         assert_eq!(
             edges.borrow().as_slice(),
-            &[Edge::Down(HostKey::A.id()), Edge::Up(HostKey::A.id()),]
+            &[
+                Edge::Down(HostKey::A.id()),
+                Edge::Up(HostKey::A.id()),
+                Edge::Char('"'),
+                Edge::Char(','),
+            ]
         );
 
         let quit = Event::Quit { timestamp: 0 };
@@ -257,7 +288,7 @@ mod tests {
             win_event: WindowEvent::Close,
         };
         assert!(take_event::<Idle>(None, &close));
-        assert_eq!(edges.borrow().len(), 2);
+        assert_eq!(edges.borrow().len(), 4);
     }
 
     #[test]

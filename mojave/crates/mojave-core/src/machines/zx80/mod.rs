@@ -82,7 +82,7 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine.set_video(video.clone());
     machine.add_owned_device(video);
     let keys = KeyMatrix::new();
-    machine.set_keyboard(Bridge::new(keys.clone()));
+    machine.set_keyboard(Bridge::zx80(keys.clone()));
     let port = PortFe::new(keys, Cassette::new());
     machine
         .bus()
@@ -150,20 +150,16 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_z_is_unshifted_and_a_quote_holds_shift() {
+    fn a_typed_character_does_not_press_a_key() {
         let mut built = machine();
         built.typed_char('z');
-        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFD);
-        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
         built.typed_char('"');
-        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFE);
-        assert_eq!(built.bus().borrow_mut().read_port(0xDFFE), 0xEF);
-        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
         built.typed_char('a');
-        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
-        assert_eq!(built.bus().borrow_mut().read_port(0xFDFE), 0xFE);
         built.typed_char('\u{01}');
+        assert_eq!(built.bus().borrow_mut().read_port(0xFEFE), 0xFF);
+        assert_eq!(built.bus().borrow_mut().read_port(0xDFFE), 0xFF);
         assert_eq!(built.bus().borrow_mut().read_port(0xFDFE), 0xFF);
+        assert!(!built.accepts_text_char('"'));
     }
 
     #[test]

@@ -95,6 +95,10 @@ protected:
         if (!event->isAutoRepeat()) {
             deliver(event->key(), true);
         }
+        const QString text = event->text();
+        for (const QChar ch : text) {
+            host->typed_char(static_cast<std::uint32_t>(ch.unicode()));
+        }
         event->accept();
     }
 
