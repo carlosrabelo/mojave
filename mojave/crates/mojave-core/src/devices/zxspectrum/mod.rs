@@ -1,5 +1,11 @@
 //! ZX Spectrum devices. The ULA and port decode stay here.
 
+mod port;
+mod video;
+
+pub use port::PortFe;
+pub use video::{Ula, Video};
+
 /// Guest CPU clock in hertz.
 pub const CLOCK_HZ: u32 = 3_500_000;
 /// Display refresh rate.

@@ -1,9 +1,12 @@
-//! Sinclair ZX Spectrum. 16 KiB of ROM and 48 KiB of RAM.
+//! Sinclair ZX Spectrum. 16 KiB of ROM, 48 KiB of RAM, and a ULA display.
 
-use crate::devices::zxspectrum::{CLOCK_HZ, FRAME_HZ};
+use crate::devices::zxspectrum::{CLOCK_HZ, FRAME_HZ, PortFe, Ula, Video};
 use crate::{Cpu, Machine, Memory, Z80};
 
 /// Spectrum machine. ROM ignores guest writes. RAM covers `0x4000` through the end.
+///
+/// The ULA paints bitmap and attributes into a 352×296 frame. Port `0xFE` stores
+/// the border colour; keyboard and cassette attach on later tasks.
 pub fn machine() -> Machine<Box<dyn Cpu>> {
     let mut machine = Machine::new(Box::new(Z80::new()) as Box<dyn Cpu>);
     machine.set_guest_cpu_clock_hz(CLOCK_HZ);
@@ -15,6 +18,17 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .attach_device(0x4000, 0, Memory::new(0xC000, false))
         .expect("ram");
+    let ula = Ula::new();
+    let video = Video::new(ula.clone());
+    machine.set_video(video.clone());
+    machine.add_owned_device(video);
+    let port = PortFe::new(ula);
+    machine
+        .bus()
+        .borrow_mut()
+        .attach_port(0x00FE, 0x00FF, true, port.clone())
+        .expect("port");
+    machine.add_owned_device(port);
     machine
 }
 
@@ -44,5 +58,32 @@ mod tests {
         assert_eq!(bus.borrow_mut().read(0x5800), 0x07);
         bus.borrow_mut().write(0xFFFF, 0x42);
         assert_eq!(bus.borrow_mut().read(0xFFFF), 0x42);
+    }
+
+    #[test]
+    fn a_vram_byte_paints_a_solid_cell_inside_the_paper() {
+        use crate::ScreenRegistry;
+
+        let mut built = machine();
+        let mut screens = ScreenRegistry::new();
+        built.request_screen(&mut screens, Some("main"), 352, 296);
+        let bus = built.bus();
+        for y in 0..8u16 {
+            let addr = 0x4000 + ((y & 0x07) << 8);
+            bus.borrow_mut().write(addr, 0xFF);
+        }
+        bus.borrow_mut().write(0x5800, 0x47);
+        built.refresh();
+        let screen = built.screen().unwrap();
+        let screen = screen.borrow();
+        assert_eq!(screen.get_pixel(48, 48), 0xFFFF_FFFF);
+        assert_eq!(screen.get_pixel(55, 55), 0xFFFF_FFFF);
+        assert_eq!(screen.get_pixel(56, 48), 0xFF00_0000);
+        assert_eq!(screen.get_pixel(0, 0), 0xFF00_0000);
+        drop(screen);
+        built.bus().borrow_mut().write_port(0x00FE, 0x02);
+        built.refresh();
+        let screen = built.screen().unwrap();
+        assert_eq!(screen.borrow().get_pixel(0, 0), 0xFF00_00D7);
     }
 }
