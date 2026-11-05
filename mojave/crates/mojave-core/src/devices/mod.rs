@@ -1,5 +1,6 @@
 //! Family and catalog devices.
 
+pub mod cia6526;
 pub mod sid;
 pub mod sinclair;
 pub mod trs80m1;
