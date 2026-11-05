@@ -705,6 +705,30 @@ mod tests {
     }
 
     #[test]
+    fn a_zxspectrum_z_clears_bit_1_on_port_fe() {
+        let mut host = Host::open(Registry::builtin());
+        assert!(host.start_machine("zxspectrum"));
+        host.key_down(super::host_key_from_qt(0x5A));
+        let bus = host.machine.as_ref().unwrap().bus();
+        assert_eq!(bus.borrow_mut().read_port(0xFEFE), 0xFD);
+        host.key_up(super::host_key_from_qt(0x5A));
+        assert_eq!(bus.borrow_mut().read_port(0xFEFE), 0xFF);
+    }
+
+    #[test]
+    fn a_typed_quote_does_not_press_a_zxspectrum_key() {
+        let mut host = Host::open(Registry::builtin());
+        assert!(host.start_machine("zxspectrum"));
+        host.typed_char(u32::from('a'));
+        host.typed_char(u32::from('"'));
+        host.typed_char(u32::from('p'));
+        let bus = host.machine.as_ref().unwrap().bus();
+        assert_eq!(bus.borrow_mut().read_port(0xFEFE), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0xDFFE), 0xFF);
+        assert_eq!(bus.borrow_mut().read_port(0x7FFE), 0xFF);
+    }
+
+    #[test]
     fn f12_and_the_machine_menu_reset_without_a_key_edge() {
         let _window = one_window();
         EDGES.with(|edges| edges.borrow_mut().clear());

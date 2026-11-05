@@ -47,16 +47,16 @@ Port read with low byte `0xFE`. The row is the address line among A8–A15 that 
 
 | Line low | D0 | D1 | D2 | D3 | D4 |
 | --- | --- | --- | --- | --- | --- |
-| A8 | SHIFT | Z | X | C | V |
+| A8 | CAPS SHIFT | Z | X | C | V |
 | A9 | A | S | D | F | G |
 | A10 | Q | W | E | R | T |
 | A11 | 1 | 2 | 3 | 4 | 5 |
 | A12 | 0 | 9 | 8 | 7 | 6 |
 | A13 | P | O | I | U | Y |
 | A14 | ENTER | L | K | J | H |
-| A15 | SPACE | `.` | M | N | B |
+| A15 | SPACE | SYMBOL SHIFT | M | N | B |
 
-No key down returns `1` on the five low bits. The matrix is the `sinclair` family matrix. A bridge translates SDL and Qt key edges the same way as `zx80` and `zx81`, including the edit chords (Backspace is SHIFT and 0, arrows are SHIFT and 5/6/7/8, Clear is SHIFT and 1). A host text character does not press a key. Spectrum symbol shift is the physical key on the matrix; the bridge does not invent extra chords beyond that shared map.
+No key down returns `1` on the five low bits. The matrix is the `sinclair` family matrix. A bridge translates SDL and Qt key edges the same way as `zx80` and `zx81`: letters, digits, Space, Enter, Period, and Shift. Host Period drives SYMBOL SHIFT (the cell that is `.` on the ZX-80). Either host Shift is CAPS SHIFT. Host edit keys map while held: Backspace is CAPS SHIFT and 0 (DELETE), Left/Down/Up/Right are CAPS SHIFT and 5/6/7/8, and Clear is CAPS SHIFT and 1 (EDIT). A host text character does not press a key. A symbol is the chord those physical keys already form. On the Spectrum, `"` is SYMBOL SHIFT and P. Letters and digits stay down until the host key comes up.
 
 ## Port `0xFE`
 

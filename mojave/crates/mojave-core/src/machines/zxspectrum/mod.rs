@@ -119,6 +119,21 @@ mod tests {
     }
 
     #[test]
+    fn symbol_shift_and_p_hold_the_quote_legend() {
+        use crate::HostKey;
+
+        let mut built = machine();
+        built.key_down(HostKey::Period.id());
+        built.key_down(HostKey::P.id());
+        assert_eq!(built.bus().borrow_mut().read_port(0x7FFE), 0xFD);
+        assert_eq!(built.bus().borrow_mut().read_port(0xDFFE), 0xFE);
+        built.key_up(HostKey::Period.id());
+        built.key_up(HostKey::P.id());
+        assert_eq!(built.bus().borrow_mut().read_port(0x7FFE), 0xFF);
+        assert_eq!(built.bus().borrow_mut().read_port(0xDFFE), 0xFF);
+    }
+
+    #[test]
     fn play_feeds_ear_bits_through_port_fe_bit_6() {
         let image = {
             let mut bytes = Vec::new();
