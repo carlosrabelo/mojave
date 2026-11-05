@@ -3,9 +3,6 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CALLER="$(pwd)"
-cd "$REPO_ROOT/mojave"
-
-cargo build -q -p mojave-qt
 
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
   case "$CARGO_TARGET_DIR" in

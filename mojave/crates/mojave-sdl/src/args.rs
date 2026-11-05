@@ -96,6 +96,7 @@ pub(crate) fn run_session(
         let _ = writeln!(stderr, "{err}");
         return (1, None);
     }
+    machine.reset();
     let mut screens = ScreenRegistry::new();
     let (width, height) = machine
         .screen_size()

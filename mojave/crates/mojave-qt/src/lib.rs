@@ -374,6 +374,7 @@ pub fn run(
             let _ = writeln!(stderr, "{err}");
             return 1;
         }
+        host.reset();
     }
     let mut shell = ffi::open_shell(Box::new(host), false);
     if shell.is_null() {

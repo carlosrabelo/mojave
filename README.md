@@ -28,10 +28,10 @@ make build
 
 ## Usage
 
-Run the headless `mojave` binary with `make run`. Arguments after `--` are program arguments.
+Run the headless `mojave` binary with `make run-tty`. Arguments after `--` are program arguments.
 
 ```bash
-make run -- --help
+make run-tty -- --help
 ```
 
 Run the SDL window with `make run-sdl`. Arguments after `--` are program arguments.
@@ -63,7 +63,8 @@ specs/                               # Behavior specs
 ## Development
 
 ```bash
-make build               # Compile the workspace
+make build               # Compile the workspace (release)
+make build-debug         # Compile the workspace (debug)
 make test                # Run the full suite
 make test-fast           # Run library unit tests
 make test-changed        # Run tests touched by the diff
@@ -73,11 +74,11 @@ make check               # Type-check
 make fmt                 # Format sources
 make lint                # Run clippy
 make quality             # Format check, clippy, the full suite, and the isolation guard
-make run -- --help       # Run the headless binary
+make run-tty -- --help   # Run the headless binary
 make run-sdl -- --help   # Run the SDL window
 make run-qt -- --help    # Run the Qt shell
-make install             # Copy the release binary to ~/.local/bin
-make install-system      # Copy the release binary to /usr/local/bin
+make install             # Build release and install to ~/.local/bin
+make install-system      # Build release and install to /usr/local/bin
 make install-tools       # Install Z80 and 6502 assemblers from apt
 make uninstall           # Remove the binary from ~/.local/bin
 make uninstall-system    # Remove the binary from /usr/local/bin

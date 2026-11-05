@@ -1,4 +1,4 @@
-//! ZX-81 ULA video. FAST blanks, SLOW paints, 256×192 at 50 Hz.
+//! ZX-81 ULA video. FAST/SLOW select INT vs NMI; the frame walk paints either way.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,6 +18,9 @@ pub const FRAME_HZ: u32 = 50;
 /// Guest cycles in one frame: `CLOCK_HZ / FRAME_HZ`.
 pub const CYCLES_PER_FRAME: u32 = CLOCK_HZ / FRAME_HZ;
 
+/// Guest cycles in one television scanline (FAST `HALT` wake, same as the ZX-80).
+pub const CYCLES_PER_SCANLINE: u32 = 207;
+
 const I: u8 = 0x1E;
 const COLUMNS: u16 = 32;
 const ROWS: u16 = 24;
@@ -29,21 +32,26 @@ const BLACK: u32 = 0xFF00_0000;
 struct State {
     /// NMI generator latch. Off is FAST; on is SLOW.
     generator: bool,
-    elapsed: u32,
-    asserted: bool,
+    nmi_elapsed: u32,
+    nmi_asserted: bool,
+    irq_elapsed: u32,
+    irq_asserted: bool,
 }
 
-/// Frame walk into `main`. FAST fills black; SLOW walks the display file.
+/// Frame walk into `main`. Missing display files stay black.
 ///
-/// A write whose low port byte is `0xFE` enables the generator. `0xFD` disables it.
-/// The data byte is ignored. While SLOW, one NMI fires per frame (border portion).
+/// A write whose low port byte is `0xFE` enables the generator (SLOW). `0xFD`
+/// disables it (FAST). The data byte is ignored. While SLOW, one NMI fires per
+/// frame (border portion). While FAST, INT fires once per scanline so a `HALT`
+/// in the display file wakes. A frame-level build paints from `D_FILE` in both
+/// modes; cycle-accurate FAST blanking while BASIC runs is out of scope.
 #[derive(Clone, Default)]
 pub struct Video {
     state: Rc<RefCell<State>>,
 }
 
 impl Video {
-    /// Generator off (FAST). The frame is black until SLOW is enabled.
+    /// Generator off (FAST). Scanline INT is armed; NMI is not.
     pub fn new() -> Self {
         Self::default()
     }
@@ -52,15 +60,15 @@ impl Video {
     pub fn set_generator(&self, on: bool) {
         let mut state = self.state.borrow_mut();
         state.generator = on;
-        if !on {
-            state.elapsed = 0;
-            state.asserted = false;
+        if on {
+            state.irq_elapsed = 0;
+            state.irq_asserted = false;
+        } else {
+            state.nmi_elapsed = 0;
+            state.nmi_asserted = false;
         }
     }
 
-    fn generator_on(&self) -> bool {
-        self.state.borrow().generator
-    }
 }
 
 impl Device for Video {
@@ -72,14 +80,20 @@ impl Device for Video {
 
     fn tick(&mut self, cycles: u32) {
         let mut state = self.state.borrow_mut();
-        state.asserted = false;
-        if !state.generator {
-            return;
-        }
-        state.elapsed = state.elapsed.saturating_add(cycles);
-        if state.elapsed >= CYCLES_PER_FRAME {
-            state.elapsed %= CYCLES_PER_FRAME;
-            state.asserted = true;
+        state.nmi_asserted = false;
+        state.irq_asserted = false;
+        if state.generator {
+            state.nmi_elapsed = state.nmi_elapsed.saturating_add(cycles);
+            if state.nmi_elapsed >= CYCLES_PER_FRAME {
+                state.nmi_elapsed %= CYCLES_PER_FRAME;
+                state.nmi_asserted = true;
+            }
+        } else {
+            state.irq_elapsed = state.irq_elapsed.saturating_add(cycles);
+            if state.irq_elapsed >= CYCLES_PER_SCANLINE {
+                state.irq_elapsed %= CYCLES_PER_SCANLINE;
+                state.irq_asserted = true;
+            }
         }
     }
 
@@ -87,17 +101,18 @@ impl Device for Video {
         *self.state.borrow_mut() = State::default();
     }
 
+    fn irq(&self) -> bool {
+        self.state.borrow().irq_asserted
+    }
+
     fn nmi(&self) -> bool {
-        self.state.borrow().asserted
+        self.state.borrow().nmi_asserted
     }
 }
 
 impl VideoDraw for Video {
     fn refresh(&mut self, bus: &SharedBus, screen: &mut Framebuffer) {
         screen.fill(BLACK);
-        if !self.generator_on() {
-            return;
-        }
         let mut column = 0_u16;
         let mut row = 0_u16;
         for item in walk(bus) {
@@ -146,7 +161,7 @@ mod tests {
     use crate::machines::zx81::machine;
     use crate::{Cpu, Machine, ScreenRegistry};
 
-    use super::{BLACK, CLOCK_HZ, CYCLES_PER_FRAME, FRAME_HZ, WHITE};
+    use super::{BLACK, CLOCK_HZ, CYCLES_PER_FRAME, CYCLES_PER_SCANLINE, FRAME_HZ, WHITE};
     use crate::devices::zx81::{D_FILE, HALT};
 
     const GLYPH_29: [u8; 8] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80];
@@ -196,23 +211,18 @@ mod tests {
     }
 
     #[test]
-    fn fast_with_a_display_file_is_a_black_frame_and_slow_paints() {
+    fn fast_and_slow_both_paint_the_display_file() {
         let mut built = with_screen();
         load_file(&built, &[HALT, 29, HALT]);
         built.screen().unwrap().borrow_mut().set_pixel(0, 0, WHITE);
         built.refresh();
+        assert_eq!(pixel(&built, 7, 0), WHITE);
         assert_eq!(pixel(&built, 0, 0), BLACK);
-        assert_eq!(pixel(&built, 7, 0), BLACK);
         assert!(!built.cpu().nmi_line());
 
         enable_slow(&built);
         built.refresh();
         assert_eq!(pixel(&built, 7, 0), WHITE);
-        assert_eq!(pixel(&built, 0, 0), BLACK);
-
-        built.bus().borrow_mut().write_port(0x00FD, 0x80);
-        built.refresh();
-        assert_eq!(pixel(&built, 7, 0), BLACK);
         assert_eq!(pixel(&built, 0, 0), BLACK);
     }
 
@@ -221,15 +231,17 @@ mod tests {
         let mut built = with_screen();
         load_file(&built, &[HALT, 29, HALT]);
         built.bus().borrow_mut().write_port(0xFEFE, 0x80);
-        built.refresh();
-        assert_eq!(pixel(&built, 7, 0), WHITE);
+        built.tick(CYCLES_PER_FRAME);
+        assert!(built.cpu().nmi_line());
         built.bus().borrow_mut().write_port(0xFFFD, 0xFF);
-        built.refresh();
-        assert_eq!(pixel(&built, 7, 0), BLACK);
+        built.tick(CYCLES_PER_FRAME);
+        assert!(!built.cpu().nmi_line());
+        built.tick(CYCLES_PER_SCANLINE);
+        assert!(built.cpu().int_line());
     }
 
     #[test]
-    fn a_missing_display_file_is_a_black_frame_in_slow() {
+    fn a_missing_display_file_is_a_black_frame() {
         let mut built = with_screen();
         enable_slow(&built);
         built.screen().unwrap().borrow_mut().set_pixel(0, 0, WHITE);
@@ -266,16 +278,21 @@ mod tests {
     }
 
     #[test]
-    fn reset_returns_to_fast() {
+    fn reset_returns_to_fast_without_nmi() {
+        use crate::Cpu;
+
         let mut built = with_screen();
         load_file(&built, &[HALT, 29, HALT]);
         enable_slow(&built);
+        built.tick(CYCLES_PER_FRAME);
+        assert!(built.cpu().nmi_line());
+        built.reset();
+        built.tick(CYCLES_PER_FRAME);
+        assert!(!built.cpu().nmi_line());
+        built.tick(CYCLES_PER_SCANLINE);
+        assert!(built.cpu().int_line());
         built.refresh();
         assert_eq!(pixel(&built, 7, 0), WHITE);
-        built.reset();
-        built.screen().unwrap().borrow_mut().set_pixel(7, 0, WHITE);
-        built.refresh();
-        assert_eq!(pixel(&built, 7, 0), BLACK);
     }
 
     #[test]
@@ -303,5 +320,25 @@ mod tests {
         built.bus().borrow_mut().write_port(0xFEFE, 0x80);
         built.tick(CYCLES_PER_FRAME);
         assert!(built.cpu().nmi_line());
+    }
+
+    #[test]
+    fn fast_asserts_int_each_scanline_and_slow_does_not() {
+        use crate::Cpu;
+
+        let mut built = machine();
+        assert!(!built.cpu().int_line());
+        built.tick(CYCLES_PER_SCANLINE - 1);
+        assert!(!built.cpu().int_line());
+        built.tick(1);
+        assert!(built.cpu().int_line());
+        built.tick(1);
+        assert!(!built.cpu().int_line());
+
+        enable_slow(&built);
+        built.tick(CYCLES_PER_SCANLINE);
+        assert!(!built.cpu().int_line());
+        built.tick(CYCLES_PER_FRAME);
+        assert!(!built.cpu().int_line());
     }
 }

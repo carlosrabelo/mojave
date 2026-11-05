@@ -1,13 +1,17 @@
-MAKEFLAGS += --no-print-directory
+MAKEFLAGS += --no-print-directory -s
 
 .DEFAULT_GOAL := help
 
-.PHONY: build check clean coverage fmt help install install-system install-tools lint quality run run-qt run-sdl test test-all test-changed test-fast uninstall uninstall-system
+.PHONY: build build-debug check clean coverage fmt help install install-system install-tools lint quality run-qt run-sdl run-tty test test-all test-changed test-fast uninstall uninstall-system
 
-ifneq ($(filter run run-qt run-sdl,$(firstword $(MAKECMDGOALS))),)
+# `make run-sdl -- --machine zx81 --load-bin zx81` leaves the words after the
+# target as Make goals. Turn each unique word into a silent phony no-op so a
+# repeated alias like `zx81` does not print "Nothing to be done".
+ifneq ($(filter run-qt run-sdl run-tty,$(firstword $(MAKECMDGOALS))),)
   RUN_ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
   ifneq ($(RUN_ARGS),)
-    $(foreach goal,$(sort $(RUN_ARGS)),$(eval $(goal):;@:))
+    $(foreach goal,$(sort $(RUN_ARGS)),$(eval .PHONY: $(goal)))
+    $(foreach goal,$(sort $(RUN_ARGS)),$(eval $(goal): ; @:))
   endif
 endif
 
@@ -18,22 +22,25 @@ help: ## Show available targets
 		| sort \
 		| awk 'BEGIN {FS = ":.*## "} {printf "  %-18s %s\n", $$1, $$2}'
 
-build: ## Compile the workspace
+build: ## Compile the workspace (release)
 	@./.make/build.sh
 
-run: ## Run the headless binary
-	@./.make/run.sh $(RUN_ARGS)
+build-debug: ## Compile the workspace (debug)
+	@./.make/build.sh debug
 
-run-qt: ## Run the Qt shell
+run-qt: build-debug ## Run the Qt shell
 	@./.make/run-qt.sh $(RUN_ARGS)
 
-run-sdl: ## Run the SDL window
+run-sdl: build-debug ## Run the SDL window
 	@./.make/run-sdl.sh $(RUN_ARGS)
 
-install: ## Install the release binary to ~/.local/bin
+run-tty: build-debug ## Run the headless binary
+	@./.make/run-tty.sh $(RUN_ARGS)
+
+install: build ## Build release and install to ~/.local/bin
 	@./.make/install.sh
 
-install-system: ## Install the release binary to /usr/local/bin
+install-system: build ## Build release and install to /usr/local/bin
 	@SYSTEM=1 ./.make/install.sh
 
 install-tools: ## Install Z80 and 6502 assemblers from apt

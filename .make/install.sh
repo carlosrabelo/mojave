@@ -23,7 +23,7 @@ else
 fi
 
 if [ ! -f "$SRC" ]; then
-  echo "Release binary not found. Run 'cargo build --release' first." >&2
+  echo "Release binary not found after build: $SRC" >&2
   exit 1
 fi
 

@@ -74,4 +74,47 @@ mod tests {
         assert_eq!(FRAME_HZ, 50);
         assert_eq!(clock.cycles_per_frame(FRAME_HZ), CYCLES_PER_FRAME);
     }
+
+    #[test]
+    fn standard_rom_paints_within_fifty_frames() {
+        use mojave_core::devices::zx81::FRAME_HZ;
+        use mojave_core::ScreenRegistry;
+
+        use crate::{Clock, Roms, apply_load_bins_for, step_for_frame};
+
+        let rom = std::path::PathBuf::from(std::env::var("HOME").unwrap())
+            .join("Sources/me-roms/zx81/zx81-standard.rom");
+        if !rom.is_file() {
+            return;
+        }
+        let contract = contract();
+        let mut machine = contract.machine();
+        let roms = Roms::empty();
+        let arg = rom.to_string_lossy().into_owned();
+        apply_load_bins_for(
+            &mut machine.bus().borrow_mut(),
+            &[&arg],
+            &roms,
+            &contract,
+        )
+        .unwrap();
+        machine.reset();
+        let mut screens = ScreenRegistry::new();
+        let _ = machine.request_screen(&mut screens, Some("main"), 256, 192);
+        let mut clock = Clock::new(contract.guest_cpu_clock_hz);
+        for _ in 0..50 {
+            step_for_frame(&mut machine, &mut clock, FRAME_HZ, || false);
+        }
+        let fb = machine.screen().unwrap();
+        let screen = fb.borrow();
+        let mut white = 0usize;
+        for y in 0..192 {
+            for x in 0..256 {
+                if screen.get_pixel(x, y) == 0xFFFF_FFFF {
+                    white += 1;
+                }
+            }
+        }
+        assert!(white > 0, "expected painted pixels after boot; white={white}");
+    }
 }
