@@ -1,6 +1,6 @@
 //! Nintendo Entertainment System. 6502 without decimal mode, PPU, APU, mapper 0.
 
-use crate::devices::nes::{CLOCK_HZ, FRAME_HZ, Map, NesVideo, SCREEN_HEIGHT, SCREEN_WIDTH};
+use crate::devices::nes::{Bridge, CLOCK_HZ, FRAME_HZ, Map, NesVideo, SCREEN_HEIGHT, SCREEN_WIDTH};
 use crate::{Cpu, M6502, Machine};
 
 /// NTSC NES with an empty cartridge slot.
@@ -10,6 +10,7 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine.set_frame_hz(FRAME_HZ);
     machine.set_screen_size(SCREEN_WIDTH, SCREEN_HEIGHT);
     let map = Map::new();
+    machine.set_keyboard(Bridge::new(map.pads()));
     machine.set_cartridge(map.cartridge());
     machine.set_video(NesVideo::new(map.state()));
     machine.attach_device(0x0000, 0, map).expect("map");
@@ -160,5 +161,24 @@ mod tests {
         bus.borrow_mut().write(0x4017, 0x00); // 4-step, IRQ enabled
         built.tick(14_916);
         assert!(built.cpu().int_line());
+    }
+
+    #[test]
+    fn a_host_z_strobes_as_pad1_a() {
+        use crate::HostKey;
+
+        let mut built = machine();
+        built.key_down(HostKey::Z.id());
+        let bus = built.bus();
+        bus.borrow_mut().write(0x4016, 1);
+        bus.borrow_mut().write(0x4016, 0);
+        assert_eq!(bus.borrow_mut().read(0x4016) & 1, 1);
+        assert_eq!(bus.borrow_mut().read(0x4016) & 1, 0);
+        built.key_up(HostKey::Z.id());
+        bus.borrow_mut().write(0x4016, 1);
+        bus.borrow_mut().write(0x4016, 0);
+        assert_eq!(bus.borrow_mut().read(0x4016) & 1, 0);
+        // Pad 2 stays idle.
+        assert_eq!(bus.borrow_mut().read(0x4017) & 1, 0);
     }
 }

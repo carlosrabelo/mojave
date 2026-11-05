@@ -7,6 +7,8 @@ use crate::devices::apu::Apu;
 use crate::devices::ppu::Ppu;
 use crate::{Cartridge, Device};
 
+use super::controllers::Pads;
+
 const RAM_SIZE: usize = 0x0800;
 const CHR_SIZE: usize = 0x2000;
 const HEADER: usize = 16;
@@ -21,6 +23,7 @@ pub struct MapState {
     mapped_len: usize,
     ppu: Ppu,
     apu: Apu,
+    pads: Pads,
 }
 
 impl MapState {
@@ -32,6 +35,7 @@ impl MapState {
             mapped_len: 0,
             ppu: Ppu::new(),
             apu: Apu::new(),
+            pads: Pads::new(),
         }
     }
 
@@ -104,7 +108,8 @@ impl MapState {
             0x0000..=0x1FFF => self.ram[usize::from(address) & (RAM_SIZE - 1)],
             0x2000..=0x3FFF => self.ppu.read(address),
             0x4000..=0x4013 | 0x4015 => self.apu.read(address - 0x4000),
-            0x4016 | 0x4017 => 0, // Controllers: next task.
+            0x4016 => self.pads.read(0),
+            0x4017 => self.pads.read(1),
             0x8000..=0xFFFF => self.prg_read(address),
             _ => 0xFF,
         }
@@ -119,8 +124,8 @@ impl MapState {
             0x2000..=0x3FFF => self.ppu.write(address, value),
             0x4000..=0x4013 | 0x4015 => self.apu.write(address - 0x4000, value),
             0x4014 => self.oam_dma(value),
+            0x4016 => self.pads.write_strobe(value),
             0x4017 => self.apu.write(0x17, value),
-            0x4016 => {} // Controllers: next task.
             _ => {}
         }
     }
@@ -169,6 +174,11 @@ impl Map {
     /// Shared cartridge image the session attach path drives.
     pub fn cartridge(&self) -> Cartridge {
         self.state.borrow().cart.clone()
+    }
+
+    /// Shared pads the host bridge drives.
+    pub fn pads(&self) -> Pads {
+        self.state.borrow().pads.clone()
     }
 
     /// Shared state for video and tests.

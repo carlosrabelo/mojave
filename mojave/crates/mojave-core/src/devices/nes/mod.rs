@@ -1,8 +1,10 @@
-//! NES preset devices. Work RAM, mapper 0, PPU/APU wiring, and the cartridge.
+//! NES preset devices. Work RAM, mapper 0, PPU/APU wiring, pads, and the cartridge.
 
+mod controllers;
 mod map;
 mod video;
 
+pub use controllers::{Bridge, Pads};
 pub use map::Map;
 pub use video::NesVideo;
 

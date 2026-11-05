@@ -408,6 +408,8 @@ mod tests {
 
     #[test]
     fn a_host_break_sets_tty_status_bit_2() {
+        let _guard = crate::host::lock_host_break_for_test();
+        let _ = crate::host::take_host_break();
         let (mut machine, tty) = machine(1, 1);
         let (stdin, _write) = pipe().unwrap();
         let mut stdout = Vec::new();

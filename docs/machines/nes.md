@@ -39,6 +39,11 @@ A write to `$4016` with bit 0 set latches both pads. Bit 0 clear starts the shif
 
 A bridge maps host keys onto those buttons while held. Letters and punctuation do not type into the guest. Controllers are buttons only.
 
+| Pad | A | B | Select | Start | Up | Down | Left | Right |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `Z` | `X` | Right Shift | Enter | ↑ | ↓ | ← | → |
+| 2 | `N` | `M` | `,` | `.` | `I` | `K` | `J` | `L` |
+
 ## Cartridge
 
 Slot `cartridge`. Container `.nes` (iNES) from `docs/shared/disk-and-cartridge.md`. The slot starts empty. Attach binds the image; eject clears the PRG and CHR maps so those reads float the way an empty bus already does.

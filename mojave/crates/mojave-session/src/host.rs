@@ -1,6 +1,10 @@
 //! Host signals. SIGINT is TTY break. SIGQUIT ends the emulator.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+#[cfg(test)]
+use std::sync::{Mutex, MutexGuard};
 
 const SIGINT: i32 = 2;
 const SIGQUIT: i32 = 3;
@@ -39,7 +43,22 @@ pub fn install_host_signals() {
 
 /// True once when SIGINT (Ctrl+C) arrived since the last take.
 pub fn take_host_break() -> bool {
-    BREAK.swap(false, Ordering::SeqCst)
+    #[cfg(test)]
+    {
+        // A test holding [`lock_host_break_for_test`] owns the flag on this thread.
+        if HOLDING_BREAK_LOCK.with(Cell::get) {
+            return BREAK.swap(false, Ordering::SeqCst);
+        }
+        // Another thread owns it: do not steal the pending break.
+        let Ok(_guard) = BREAK_TEST_LOCK.try_lock() else {
+            return false;
+        };
+        BREAK.swap(false, Ordering::SeqCst)
+    }
+    #[cfg(not(test))]
+    {
+        BREAK.swap(false, Ordering::SeqCst)
+    }
 }
 
 /// True once when SIGQUIT (Ctrl+\) arrived since the last take.
@@ -75,16 +94,48 @@ pub fn release_terminal(fd: i32) {
 }
 
 #[cfg(test)]
+static BREAK_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+thread_local! {
+    static HOLDING_BREAK_LOCK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Guard that serializes tests which inject a host break.
+#[cfg(test)]
+pub(crate) struct HostBreakGuard {
+    _lock: MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl Drop for HostBreakGuard {
+    fn drop(&mut self) {
+        HOLDING_BREAK_LOCK.with(|cell| cell.set(false));
+    }
+}
+
+/// Serialize tests that poke the global break flag.
+#[cfg(test)]
+pub(crate) fn lock_host_break_for_test() -> HostBreakGuard {
+    let lock = BREAK_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    HOLDING_BREAK_LOCK.with(|cell| cell.set(true));
+    HostBreakGuard { _lock: lock }
+}
+
+#[cfg(test)]
 pub(crate) fn request_host_break() {
     BREAK.store(true, Ordering::SeqCst);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{request_host_break, take_host_break, take_host_quit};
+    use super::{lock_host_break_for_test, request_host_break, take_host_break, take_host_quit};
 
     #[test]
     fn take_swaps_the_pending_flags() {
+        let _guard = lock_host_break_for_test();
         let _ = take_host_break();
         let _ = take_host_quit();
         assert!(!take_host_break());
