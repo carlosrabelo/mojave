@@ -52,3 +52,28 @@ impl PortDevice for PsgPort {
         self.state.borrow_mut().psg_mut().write(0, value);
     }
 }
+
+/// Low-byte decode for `0xDC` and `0xDD`.
+#[derive(Clone)]
+pub struct PadsPort {
+    state: Rc<RefCell<MapState>>,
+}
+
+impl PadsPort {
+    /// Forward port reads to the pads inside `state`.
+    pub fn new(state: Rc<RefCell<MapState>>) -> Self {
+        Self { state }
+    }
+}
+
+impl PortDevice for PadsPort {
+    fn read_port(&mut self, address: u16) -> u8 {
+        let pads = self.state.borrow().pads().clone();
+        match address & 1 {
+            0 => pads.read_dc(),
+            _ => pads.read_dd(),
+        }
+    }
+
+    fn write_port(&mut self, _address: u16, _value: u8) {}
+}

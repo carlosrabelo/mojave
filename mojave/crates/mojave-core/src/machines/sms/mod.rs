@@ -1,9 +1,10 @@
-//! Sega Master System. Z80, work RAM, cartridge, VDP, and PSG.
+//! Sega Master System. Z80, work RAM, cartridge, VDP, PSG, and pads.
 
 use std::rc::Rc;
 
 use crate::devices::sms::{
-    CLOCK_HZ, FRAME_HZ, Map, PsgPort, SCREEN_HEIGHT, SCREEN_WIDTH, SmsVideo, VdpPort,
+    Bridge, CLOCK_HZ, FRAME_HZ, Map, PadsPort, PsgPort, SCREEN_HEIGHT, SCREEN_WIDTH, SmsVideo,
+    VdpPort,
 };
 use crate::{Cpu, Machine, Z80};
 
@@ -15,6 +16,7 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine.set_screen_size(SCREEN_WIDTH, SCREEN_HEIGHT);
     let map = Map::new();
     let state = map.state();
+    machine.set_keyboard(Bridge::new(map.pads()));
     machine.set_cartridge(map.cartridge());
     machine.set_video(SmsVideo::new(Rc::clone(&state)));
     machine
@@ -25,8 +27,13 @@ pub fn machine() -> Machine<Box<dyn Cpu>> {
     machine
         .bus()
         .borrow_mut()
-        .attach_port(0x007E, 0x0080, true, PsgPort::new(state))
+        .attach_port(0x007E, 0x0080, true, PsgPort::new(Rc::clone(&state)))
         .expect("psg");
+    machine
+        .bus()
+        .borrow_mut()
+        .attach_port(0x00DC, 0x00DE, true, PadsPort::new(state))
+        .expect("pads");
     machine.attach_device(0x0000, 0, map).expect("map");
     machine
 }
@@ -152,5 +159,32 @@ mod tests {
         let _ = built.bus().borrow_mut().read_port(0xBF);
         built.tick(0);
         assert!(!built.cpu().int_line());
+    }
+
+    #[test]
+    fn a_host_z_clears_pad1_button_1_on_dc() {
+        use crate::HostKey;
+
+        let mut built = machine();
+        assert_eq!(built.bus().borrow_mut().read_port(0xDC) & 0x10, 0x10);
+        built.key_down(HostKey::Z.id());
+        assert_eq!(built.bus().borrow_mut().read_port(0xDC) & 0x10, 0);
+        built.key_up(HostKey::Z.id());
+        assert_eq!(built.bus().borrow_mut().read_port(0xDC) & 0x10, 0x10);
+        // Pad 2 stays idle.
+        assert_eq!(built.bus().borrow_mut().read_port(0xDD), 0xFF);
+    }
+
+    #[test]
+    fn enter_raises_pause_nmi_while_held() {
+        use crate::HostKey;
+
+        let mut built = machine();
+        built.key_down(HostKey::Enter.id());
+        built.tick(0);
+        assert!(built.cpu().nmi_line());
+        built.key_up(HostKey::Enter.id());
+        built.tick(0);
+        assert!(!built.cpu().nmi_line());
     }
 }

@@ -7,6 +7,8 @@ use crate::devices::sms_vdp::SmsVdp;
 use crate::devices::sn76489::Sn76489;
 use crate::{Cartridge, Device};
 
+use super::controllers::Pads;
+
 const RAM_SIZE: usize = 0x2000;
 const ROM_32K: usize = 0x8000;
 const ROM_48K: usize = 0xC000;
@@ -20,6 +22,7 @@ pub struct MapState {
     mapped_len: usize,
     vdp: SmsVdp,
     psg: Sn76489,
+    pads: Pads,
 }
 
 impl MapState {
@@ -31,6 +34,7 @@ impl MapState {
             mapped_len: 0,
             vdp: SmsVdp::new(),
             psg: Sn76489::new(),
+            pads: Pads::new(),
         }
     }
 
@@ -85,6 +89,11 @@ impl MapState {
     pub fn psg_mut(&mut self) -> &mut Sn76489 {
         &mut self.psg
     }
+
+    /// Pads for controller ports and tests.
+    pub fn pads(&self) -> &Pads {
+        &self.pads
+    }
 }
 
 /// CPU map over work RAM, cartridge, VDP, and PSG.
@@ -110,6 +119,11 @@ impl Map {
     /// Shared state for ports, video, and tests.
     pub fn state(&self) -> Rc<RefCell<MapState>> {
         Rc::clone(&self.state)
+    }
+
+    /// Shared pads the host bridge drives.
+    pub fn pads(&self) -> Pads {
+        self.state.borrow().pads.clone()
     }
 }
 
@@ -145,6 +159,10 @@ impl Device for Map {
 
     fn irq(&self) -> bool {
         self.state.borrow().vdp.irq()
+    }
+
+    fn nmi(&self) -> bool {
+        self.state.borrow().pads.pause()
     }
 }
 
