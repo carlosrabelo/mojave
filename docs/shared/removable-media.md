@@ -23,6 +23,7 @@ These presets own these slots. A later machine adds its own slots in its machine
 | `trs80m3` | `diskette` | `diskette` |
 | `zx80` | `cassette` | `cassette` |
 | `zx81` | `cassette` | `cassette` |
+| `zxspectrum` | `cassette` | `cassette` |
 
 A cartridge slot, on a machine that has one, maps the attached image at the address that machine's contract names (`Contract.cartridge`). Attach binds the bytes into that window. Eject clears the window so reads float the way an empty bus already does. That map is the slot's behavior. It is still not a write into guest RAM.
 
