@@ -5,6 +5,7 @@ pub mod ay38910;
 pub mod c64;
 pub mod cia6526;
 pub mod nes;
+pub mod ppi8255;
 pub mod ppu;
 pub mod sid;
 pub mod sinclair;
