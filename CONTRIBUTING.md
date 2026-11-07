@@ -42,6 +42,6 @@ A file owned by preset `P` may name:
 
 A family-owned file may name its member preset ids, the generic layer, and the catalog chips. It may not name a preset outside the family.
 
-Adding a preset id, a family member, or a catalog chip updates the lists in `.make/isolation.sh` in the same change.
+Adding a preset id, a family member, or a catalog chip updates the lists in `mojave/.make/isolation.sh` in the same change.
 
 `make quality` runs the guard after the tests. `make check` does not. The guard prints `ISOLATION VIOLATION` and exits non-zero when a preset-owned or family-owned Rust file names a preset it may not name. An empty tree exits 0. Fixture files under `mojave/crates/mojave-core/tests/isolation/` lock the pass and fail cases. The repository scan does not treat that directory as preset folders.

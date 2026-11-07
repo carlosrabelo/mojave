@@ -15,19 +15,6 @@ credentials.json
 mojave.ini
 
 # ============================================================================
-# RUST
-# ============================================================================
-
-# Directories
-target/
-/coverage/
-
-# Files
-# Cargo.lock stays tracked.
-# Assembled guest images. The .asm is the source.
-mojave/crates/mojave-core/tests/guests/**/*.bin
-
-# ============================================================================
 # EDITORS
 # ============================================================================
 
@@ -47,3 +34,4 @@ mojave/crates/mojave-core/tests/guests/**/*.bin
 # Files
 .DS_Store
 Thumbs.db
+/coverage/

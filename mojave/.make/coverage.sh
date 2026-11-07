@@ -2,14 +2,15 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+GIT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 if ! command -v grcov >/dev/null 2>&1; then
   echo "grcov is not installed." >&2
   exit 1
 fi
 
-cd "$REPO_ROOT/mojave"
+cd "$ROOT_DIR"
 
 profraw="$(mktemp -d)"
 trap 'rm -rf "$profraw"' EXIT
@@ -26,12 +27,12 @@ fi
 
 target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
 
-rm -rf "$REPO_ROOT/coverage"
+rm -rf "$GIT_ROOT/coverage"
 grcov "$profraw" \
   --binary-path "$target_dir/debug" \
   --binary-path "$target_dir/debug/deps" \
-  -s "$REPO_ROOT/mojave" \
+  -s "$ROOT_DIR" \
   -t html \
   --branch \
   --ignore-not-existing \
-  -o "$REPO_ROOT/coverage"
+  -o "$GIT_ROOT/coverage"

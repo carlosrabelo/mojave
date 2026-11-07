@@ -9,7 +9,7 @@ Cycle-driven emulator for several 8-bit computers.
 - Keep the core free of host I/O
 - Keep memory and port I/O in separate address spaces
 - Specify each machine before writing its devices
-- Build and test the workspace with `make`
+- Build and test the Rust workspace with `make`
 
 ## Prerequisites
 
@@ -24,6 +24,7 @@ From a checkout of this repository:
 
 ```bash
 make build
+make install
 ```
 
 ## Usage
@@ -51,13 +52,12 @@ Stop the guest program with Ctrl+C (TTY break). Stop the emulator with Ctrl+\ in
 ## Project Layout
 
 ```
-mojave/crates/mojave-core/src/       # Guest core library
-mojave/crates/mojave-session/src/    # Registry, loader, clock, frame runner
-mojave/crates/mojave-cli/src/        # Headless frontend
-mojave/crates/mojave-sdl/src/        # SDL frontend
-mojave/crates/mojave-qt/src/         # Qt frontend
-.make/                               # Scripts the root Makefile calls
-specs/                               # Behavior specs
+Makefile                 # Root orchestrator (delegates to mojave/)
+mojave/                  # Rust workspace component
+mojave/crates/           # mojave-core, mojave-session, mojave-cli, mojave-sdl, mojave-qt
+mojave/.make/            # Build, test, and run scripts
+docs/                    # Machine documentation
+specs/                   # Behavior specs
 ```
 
 ## Development
@@ -78,10 +78,8 @@ make run-tty -- --help   # Run the headless binary
 make run-sdl -- --help   # Run the SDL window
 make run-qt -- --help    # Run the Qt shell
 make install             # Build release and install to ~/.local/bin
-make install-system      # Build release and install to /usr/local/bin
 make install-tools       # Install Z80 and 6502 assemblers from apt
 make uninstall           # Remove the binary from ~/.local/bin
-make uninstall-system    # Remove the binary from /usr/local/bin
 make clean               # Remove target/
 ```
 

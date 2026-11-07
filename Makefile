@@ -23,61 +23,61 @@ help: ## Show available targets
 		| awk 'BEGIN {FS = ":.*## "} {printf "  %-18s %s\n", $$1, $$2}'
 
 build: ## Compile the workspace (release)
-	@./.make/build.sh
+	@$(MAKE) -C mojave build
 
 build-debug: ## Compile the workspace (debug)
-	@./.make/build.sh debug
+	@$(MAKE) -C mojave build-debug
 
-run-qt: build-debug ## Run the Qt shell
-	@./.make/run-qt.sh $(RUN_ARGS)
+run-qt: ## Run the Qt shell
+	@$(MAKE) -C mojave run-qt RUN_ARGS='$(RUN_ARGS)'
 
-run-sdl: build-debug ## Run the SDL window
-	@./.make/run-sdl.sh $(RUN_ARGS)
+run-sdl: ## Run the SDL window
+	@$(MAKE) -C mojave run-sdl RUN_ARGS='$(RUN_ARGS)'
 
-run-tty: build-debug ## Run the headless binary
-	@./.make/run-tty.sh $(RUN_ARGS)
+run-tty: ## Run the headless binary
+	@$(MAKE) -C mojave run-tty RUN_ARGS='$(RUN_ARGS)'
 
-install: build ## Build release and install to ~/.local/bin
-	@./.make/install.sh
+install: ## Build release and install to ~/.local/bin
+	@$(MAKE) -C mojave install
 
-install-system: build ## Build release and install to /usr/local/bin
-	@SYSTEM=1 ./.make/install.sh
+install-system: ## Build release and install to /usr/local/bin
+	@$(MAKE) -C mojave install-system
 
 install-tools: ## Install Z80 and 6502 assemblers from apt
-	@./.make/install-tools.sh
+	@$(MAKE) -C mojave install-tools
 
 uninstall: ## Remove the binary from ~/.local/bin
-	@./.make/uninstall.sh
+	@$(MAKE) -C mojave uninstall
 
 uninstall-system: ## Remove the binary from /usr/local/bin
-	@SYSTEM=1 ./.make/uninstall.sh
+	@$(MAKE) -C mojave uninstall-system
 
 test: ## Run the full suite
-	@./.make/test.sh
+	@$(MAKE) -C mojave test
 
 test-fast: ## Run library unit tests
-	@./.make/test-fast.sh
+	@$(MAKE) -C mojave test-fast
 
 test-changed: ## Run tests touched by the diff
-	@./.make/test-changed.sh
+	@$(MAKE) -C mojave test-changed
 
 test-all: ## Run the full suite, including guest fixtures
-	@./.make/test-all.sh
+	@$(MAKE) -C mojave test-all
 
 check: ## Type-check without producing binaries
-	@./.make/check.sh
+	@$(MAKE) -C mojave check
 
 fmt: ## Format sources
-	@./.make/fmt.sh
+	@$(MAKE) -C mojave fmt
 
 lint: ## Run clippy
-	@./.make/lint.sh
+	@$(MAKE) -C mojave lint
 
 quality: ## Format check, clippy, the full suite, and the isolation guard
-	@./.make/quality.sh
+	@$(MAKE) -C mojave quality
 
 coverage: ## Write an HTML line-coverage report
-	@./.make/coverage.sh
+	@$(MAKE) -C mojave coverage
 
 clean: ## Remove target/
-	@./.make/clean.sh
+	@$(MAKE) -C mojave clean

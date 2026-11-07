@@ -2,8 +2,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-cd "$REPO_ROOT"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+GIT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+cd "$GIT_ROOT"
 
 mapfile -t changed < <(
   git diff --name-only HEAD
@@ -42,7 +43,7 @@ for path in "${changed[@]}"; do
     "$core"/tests/*.rs)
       test_filters["$(basename "$path" .rs)"]=1
       ;;
-    mojave/* | Makefile | .make/*)
+    mojave/* | Makefile)
       run_all=1
       ;;
   esac
@@ -56,7 +57,7 @@ if ((${#lib_filters[@]} == 0 && ${#test_filters[@]} == 0)); then
   exit 0
 fi
 
-cd "$REPO_ROOT/mojave"
+cd "$ROOT_DIR"
 workspace=0
 if grep -q '^\[workspace\]' Cargo.toml; then
   workspace=1

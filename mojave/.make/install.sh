@@ -2,8 +2,8 @@
 set -euo pipefail
 
 BINARY_NAME="mojave"
-REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SRC="$REPO_ROOT/mojave/target/release/$BINARY_NAME"
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+SRC="$ROOT_DIR/target/release/$BINARY_NAME"
 
 # Prefer the invoking user's home when running under sudo.
 user_home() {

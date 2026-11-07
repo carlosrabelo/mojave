@@ -9,7 +9,7 @@ Emulador de vários computadores de 8 bits, com o tempo contado em ciclos do pro
 - Manter o núcleo sem I/O do hospedeiro
 - Manter memória e portas de I/O em espaços de endereço separados
 - Especificar cada máquina antes de escrever os dispositivos dela
-- Compilar e testar o workspace com `make`
+- Compilar e testar o workspace Rust com `make`
 
 ## Pré-requisitos
 
@@ -24,6 +24,7 @@ A partir de uma cópia deste repositório:
 
 ```bash
 make build
+make install
 ```
 
 ## Uso
@@ -51,13 +52,12 @@ Interrompa o programa do convidado com Ctrl+C (break do TTY). Pare o emulador co
 ## Estrutura do Projeto
 
 ```
-mojave/crates/mojave-core/src/       # Guest core library
-mojave/crates/mojave-session/src/    # Registry, loader, clock, frame runner
-mojave/crates/mojave-cli/src/        # Headless frontend
-mojave/crates/mojave-sdl/src/        # SDL frontend
-mojave/crates/mojave-qt/src/         # Qt frontend
-.make/                               # Scripts the root Makefile calls
-specs/                               # Behavior specs
+Makefile                 # Root orchestrator (delegates to mojave/)
+mojave/                  # Rust workspace component
+mojave/crates/           # mojave-core, mojave-session, mojave-cli, mojave-sdl, mojave-qt
+mojave/.make/            # Build, test, and run scripts
+docs/                    # Machine documentation
+specs/                   # Behavior specs
 ```
 
 ## Desenvolvimento
@@ -78,10 +78,8 @@ make run-tty -- --help   # Run the headless binary
 make run-sdl -- --help   # Run the SDL window
 make run-qt -- --help    # Run the Qt shell
 make install             # Build release and install to ~/.local/bin
-make install-system      # Build release and install to /usr/local/bin
 make install-tools       # Install Z80 and 6502 assemblers from apt
 make uninstall           # Remove the binary from ~/.local/bin
-make uninstall-system    # Remove the binary from /usr/local/bin
 make clean               # Remove target/
 ```
 
