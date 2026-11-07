@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BINARY_NAME="mojave"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-SRC="$ROOT_DIR/target/release/$BINARY_NAME"
+BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/bin}"
+BINARIES=(mojave mojave-sdl mojave-qt)
 
 # Prefer the invoking user's home when running under sudo.
 user_home() {
@@ -16,34 +16,45 @@ user_home() {
 
 if [ -n "${PREFIX:-}" ]; then
   INSTALL_DIR="${PREFIX%/}/bin"
-elif [ "${SYSTEM:-0}" = "1" ]; then
-  INSTALL_DIR="/usr/local/bin"
 else
   INSTALL_DIR="$(user_home)/.local/bin"
 fi
 
-if [ ! -f "$SRC" ]; then
-  echo "Release binary not found after build: $SRC" >&2
+missing=0
+for name in "${BINARIES[@]}"; do
+  if [ ! -x "$BUILD_DIR/$name" ]; then
+    echo "error: missing binary: $BUILD_DIR/$name" >&2
+    missing=1
+  fi
+done
+if [ "$missing" -ne 0 ]; then
+  echo "hint:  run make build first" >&2
   exit 1
 fi
 
-DEST="$INSTALL_DIR/$BINARY_NAME"
 UH="$(user_home)"
 
-if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
-  case "$INSTALL_DIR" in
-    "$UH" | "$UH"/*)
-      sudo -u "$SUDO_USER" install -D -m 755 "$SRC" "$DEST"
-      ;;
-    *)
-      install -D -m 755 "$SRC" "$DEST"
-      ;;
-  esac
-elif [ -w "$(dirname "$INSTALL_DIR")" ] 2>/dev/null || [ -w "$INSTALL_DIR" ] 2>/dev/null; then
-  install -D -m 755 "$SRC" "$DEST"
-else
-  echo "Destination not writable; using sudo for install only..."
-  sudo install -D -m 755 "$SRC" "$DEST"
-fi
+install_one() {
+  local src="$1"
+  local dest="$2"
+  if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+    case "$INSTALL_DIR" in
+      "$UH" | "$UH"/*)
+        sudo -u "$SUDO_USER" install -D -m 755 "$src" "$dest"
+        ;;
+      *)
+        install -D -m 755 "$src" "$dest"
+        ;;
+    esac
+  elif [ -w "$(dirname "$INSTALL_DIR")" ] 2>/dev/null || [ -w "$INSTALL_DIR" ] 2>/dev/null; then
+    install -D -m 755 "$src" "$dest"
+  else
+    echo "Destination not writable; using sudo for install only..."
+    sudo install -D -m 755 "$src" "$dest"
+  fi
+  echo "Installed: $dest"
+}
 
-echo "Installed: $DEST"
+for name in "${BINARIES[@]}"; do
+  install_one "$BUILD_DIR/$name" "$INSTALL_DIR/$name"
+done

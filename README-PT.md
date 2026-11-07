@@ -24,7 +24,8 @@ A partir de uma cópia deste repositório:
 
 ```bash
 make build
-make install
+make install             # copies mojave, mojave-sdl, and mojave-qt to ~/.local/bin
+make package             # optional .deb with those binaries at /usr/bin
 ```
 
 ## Uso
@@ -63,7 +64,7 @@ specs/                   # Behavior specs
 ## Desenvolvimento
 
 ```bash
-make build               # Compile the workspace (release)
+make build               # Release-build and copy mojave, mojave-sdl, mojave-qt to bin/
 make build-debug         # Compile the workspace (debug)
 make test                # Run the full suite
 make test-fast           # Run library unit tests
@@ -77,10 +78,12 @@ make quality             # Format check, clippy, the full suite, and the isolati
 make run-tty -- --help   # Run the headless binary
 make run-sdl -- --help   # Run the SDL window
 make run-qt -- --help    # Run the Qt shell
-make install             # Build release and install to ~/.local/bin
+make install             # Install all three binaries to ~/.local/bin (requires prior make build)
+make uninstall           # Remove all three from ~/.local/bin
+make package             # Build a .deb into mojave/dist/ (requires prior make build)
+make deb                 # Alias for package
 make install-tools       # Install Z80 and 6502 assemblers from apt
-make uninstall           # Remove the binary from ~/.local/bin
-make clean               # Remove target/
+make clean               # Remove target/ and bin/
 ```
 
 ## Licença

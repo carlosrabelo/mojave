@@ -6,6 +6,7 @@
 target/
 bin/*
 !bin/.gitkeep
+dist/
 
 # Files
 *.rs.bk

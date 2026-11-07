@@ -1,8 +1,8 @@
-MAKEFLAGS += --no-print-directory -s
+MAKEFLAGS += --no-print-directory
 
 .DEFAULT_GOAL := help
 
-.PHONY: build build-debug check clean coverage fmt help install install-system install-tools lint quality run-qt run-sdl run-tty test test-all test-changed test-fast uninstall uninstall-system
+.PHONY: build build-debug check clean coverage deb fmt help install install-tools lint package quality run-qt run-sdl run-tty test test-all test-changed test-fast uninstall
 
 # `make run-sdl -- --machine zx81 --load-bin zx81` leaves the words after the
 # target as Make goals. Turn each unique word into a silent phony no-op so a
@@ -22,7 +22,7 @@ help: ## Show available targets
 		| sort \
 		| awk 'BEGIN {FS = ":.*## "} {printf "  %-18s %s\n", $$1, $$2}'
 
-build: ## Compile the workspace (release)
+build: ## Compile the workspace (release) and copy mojave, mojave-sdl, mojave-qt to bin/
 	@$(MAKE) -C mojave build
 
 build-debug: ## Compile the workspace (debug)
@@ -37,20 +37,19 @@ run-sdl: ## Run the SDL window
 run-tty: ## Run the headless binary
 	@$(MAKE) -C mojave run-tty RUN_ARGS='$(RUN_ARGS)'
 
-install: ## Build release and install to ~/.local/bin
+install: ## Install mojave, mojave-sdl, and mojave-qt to ~/.local/bin (requires prior make build)
 	@$(MAKE) -C mojave install
-
-install-system: ## Build release and install to /usr/local/bin
-	@$(MAKE) -C mojave install-system
 
 install-tools: ## Install Z80 and 6502 assemblers from apt
 	@$(MAKE) -C mojave install-tools
 
-uninstall: ## Remove the binary from ~/.local/bin
+uninstall: ## Remove from ~/.local/bin (sudo only if needed)
 	@$(MAKE) -C mojave uninstall
 
-uninstall-system: ## Remove the binary from /usr/local/bin
-	@$(MAKE) -C mojave uninstall-system
+package: ## Build a .deb into dist/ (requires prior make build)
+	@$(MAKE) -C mojave package
+
+deb: package ## Alias for package
 
 test: ## Run the full suite
 	@$(MAKE) -C mojave test
@@ -79,5 +78,5 @@ quality: ## Format check, clippy, the full suite, and the isolation guard
 coverage: ## Write an HTML line-coverage report
 	@$(MAKE) -C mojave coverage
 
-clean: ## Remove target/
+clean: ## Remove target/ and bin/
 	@$(MAKE) -C mojave clean

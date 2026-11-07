@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BINARY_NAME="mojave"
+BINARIES=(mojave mojave-sdl mojave-qt)
 
 # Prefer the invoking user's home when running under sudo.
 user_home() {
@@ -12,16 +12,16 @@ user_home() {
   echo "${HOME}"
 }
 
-USER_LOCAL="$(user_home)/.local/bin/${BINARY_NAME}"
-SYSTEM_BIN="/usr/local/bin/${BINARY_NAME}"
-
 targets=()
 if [ -n "${PREFIX:-}" ]; then
-  targets+=("${PREFIX%/}/bin/${BINARY_NAME}")
-elif [ "${SYSTEM:-0}" = "1" ]; then
-  targets+=("$SYSTEM_BIN")
+  for name in "${BINARIES[@]}"; do
+    targets+=("${PREFIX%/}/bin/${name}")
+  done
 else
-  targets+=("$USER_LOCAL")
+  local_bin="$(user_home)/.local/bin"
+  for name in "${BINARIES[@]}"; do
+    targets+=("${local_bin}/${name}")
+  done
 fi
 
 removed=0

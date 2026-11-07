@@ -1,8 +1,8 @@
-MAKEFLAGS += --no-print-directory -s
+MAKEFLAGS += --no-print-directory
 
 .DEFAULT_GOAL := help
 
-.PHONY: build build-debug check clean coverage fmt help install install-system install-tools lint quality run-qt run-sdl run-tty test test-all test-changed test-fast uninstall uninstall-system
+.PHONY: build build-debug check clean coverage deb fmt help install install-tools lint package quality run-qt run-sdl run-tty test test-all test-changed test-fast uninstall
 
 help: ## Show available targets
 	@echo "mojave - Available targets"
@@ -11,7 +11,7 @@ help: ## Show available targets
 		| sort \
 		| awk 'BEGIN {FS = ":.*## "} {printf "  %-18s %s\n", $$1, $$2}'
 
-build: ## Compile the workspace (release)
+build: ## Compile the workspace (release) and copy mojave, mojave-sdl, mojave-qt to bin/
 	@./.make/build.sh
 
 build-debug: ## Compile the workspace (debug)
@@ -26,20 +26,19 @@ run-sdl: build-debug ## Run the SDL window
 run-tty: build-debug ## Run the headless binary
 	@./.make/run-tty.sh $(RUN_ARGS)
 
-install: build ## Build release and install to ~/.local/bin
+install: ## Install mojave, mojave-sdl, and mojave-qt to ~/.local/bin (requires prior make build)
 	@./.make/install.sh
-
-install-system: build ## Build release and install to /usr/local/bin
-	@SYSTEM=1 ./.make/install.sh
 
 install-tools: ## Install Z80 and 6502 assemblers from apt
 	@./.make/install-tools.sh
 
-uninstall: ## Remove the binary from ~/.local/bin
+uninstall: ## Remove from ~/.local/bin (sudo only if needed)
 	@./.make/uninstall.sh
 
-uninstall-system: ## Remove the binary from /usr/local/bin
-	@SYSTEM=1 ./.make/uninstall.sh
+package: ## Build a .deb into dist/ (requires prior make build)
+	@./.make/package.sh
+
+deb: package ## Alias for package
 
 test: ## Run the full suite
 	@./.make/test.sh
@@ -68,5 +67,5 @@ quality: ## Format check, clippy, the full suite, and the isolation guard
 coverage: ## Write an HTML line-coverage report
 	@./.make/coverage.sh
 
-clean: ## Remove target/
+clean: ## Remove target/ and bin/
 	@./.make/clean.sh
