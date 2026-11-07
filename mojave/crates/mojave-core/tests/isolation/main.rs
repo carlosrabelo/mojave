@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn script() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.make/isolation.sh")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.make/isolation.sh")
 }
 
 fn fixture(relative: &str) -> PathBuf {
