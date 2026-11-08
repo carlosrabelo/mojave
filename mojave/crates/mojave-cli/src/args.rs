@@ -10,12 +10,13 @@ use mojave_core::Tty;
 use mojave_session::{LoadAt, Loads, Registry, Roms, parse_load_bin, resolve_load_at, run_loaded};
 
 const USAGE: &str = "\
-Usage: mojave [--machine ID] [--load-bin PATH[@ADDR]] [--dump-reg] [--dump-mem START END] [--help]
+Usage: mojave [--machine ID] [--load-bin PATH[@ADDR]] [--dump-reg] [--dump-mem START END] [--list-machines] [--help]
 
---machine ID            Preset id. Required.
+--machine ID            Preset id. Required to run.
 --load-bin PATH[@ADDR]  Load a file at a hex address. Repeatable.
 --dump-reg              Print the register snapshot after the run.
 --dump-mem START END    Print bytes in the half-open hex range.
+--list-machines         Print each builtin preset id and exit.
 --help                  Print this usage and exit.
 ";
 
@@ -42,6 +43,9 @@ pub fn run(
         } else {
             1
         };
+    }
+    if args.iter().any(|arg| arg == "--list-machines") {
+        return list_machines(stdout);
     }
     let Some(options) = parse(&args) else {
         let _ = write!(stderr, "{USAGE}");
@@ -82,6 +86,15 @@ pub fn run(
         return 1;
     }
     let _accepted = (options.dump_reg, options.dump_mem);
+    0
+}
+
+fn list_machines(stdout: &mut impl Write) -> i32 {
+    for id in Registry::builtin().ids() {
+        if writeln!(stdout, "{id}").is_err() {
+            return 1;
+        }
+    }
     0
 }
 
@@ -191,6 +204,18 @@ mod tests {
         let (status, _, stderr) = invoke(&["--load-bin"]);
         assert_eq!(status, 1);
         assert_eq!(stderr, USAGE);
+    }
+
+    #[test]
+    fn list_machines_prints_each_builtin_id_and_exits_0() {
+        let (status, stdout, stderr) = invoke(&["--list-machines"]);
+        assert_eq!(status, 0);
+        assert!(stderr.is_empty());
+        let lines: Vec<&str> = stdout.lines().collect();
+        assert!(lines.contains(&"z80"));
+        assert!(lines.contains(&"trs80m1l1"));
+        assert!(lines.contains(&"msx1"));
+        assert_eq!(lines.len(), mojave_session::Registry::builtin().ids().count());
     }
 
     #[test]

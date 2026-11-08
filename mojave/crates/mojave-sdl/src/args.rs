@@ -9,12 +9,13 @@ use mojave_session::{Media, Registry, Roms, apply_load_bins_for};
 use crate::present::{Limit, Shown, show};
 
 const USAGE: &str = "\
-Usage: mojave-sdl [--vsd] [--scale N] [--machine ID] [--load-bin PATH[@ADDR]] [--help]
+Usage: mojave-sdl [--vsd] [--scale N] [--machine ID] [--load-bin PATH[@ADDR]] [--list-machines] [--help]
 
 --vsd                  Draw snow on screen main. Does not build a machine.
 --scale N              Integer window scale. Default 2. Below 1 is an error.
 --machine ID           Preset id. Requests screen main and runs frames.
 --load-bin PATH[@ADDR] Load a file at a hex address. Repeatable.
+--list-machines        Print each registry preset id and exit.
 --help                 Print this usage and exit.
 ";
 
@@ -61,6 +62,9 @@ pub(crate) fn run_session(
         } else {
             (1, None)
         };
+    }
+    if args.iter().any(|arg| arg == "--list-machines") {
+        return (list_machines(registry, stdout), None);
     }
     let Some(options) = parse(&args) else {
         let _ = write!(stderr, "{USAGE}");
@@ -152,6 +156,15 @@ fn finish(shown: Result<Shown, String>, stderr: &mut impl Write) -> (i32, Option
     }
 }
 
+fn list_machines(registry: &Registry, stdout: &mut impl Write) -> i32 {
+    for id in registry.ids() {
+        if writeln!(stdout, "{id}").is_err() {
+            return 1;
+        }
+    }
+    0
+}
+
 fn parse(args: &[String]) -> Option<Options> {
     let mut vsd = false;
     let mut scale = None;
@@ -217,6 +230,20 @@ mod tests {
         assert_eq!(status, 0);
         assert_eq!(stdout, USAGE);
         assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn list_machines_prints_each_registry_id_and_exits_0() {
+        let (status, stdout, stderr) = invoke(&["--list-machines"]);
+        assert_eq!(status, 0);
+        assert!(stderr.is_empty());
+        let lines: Vec<&str> = stdout.lines().collect();
+        assert!(lines.contains(&"z80"));
+        assert!(lines.contains(&"trs80m1l1"));
+        assert_eq!(
+            lines.len(),
+            mojave_session::Registry::builtin().ids().count()
+        );
     }
 
     #[test]

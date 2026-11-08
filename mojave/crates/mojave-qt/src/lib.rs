@@ -97,10 +97,11 @@ fn fit_framebuffer(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> ffi::FitRe
 }
 
 const USAGE: &str = "\
-Usage: mojave-qt [--machine ID] [--load-bin PATH[@ADDR]] [--help]
+Usage: mojave-qt [--machine ID] [--load-bin PATH[@ADDR]] [--list-machines] [--help]
 
 --machine ID           Start this preset. Otherwise the window shows snow.
 --load-bin PATH[@ADDR] Load a file at a hex address. Repeatable.
+--list-machines        Print each registry preset id and exit.
 --help                 Print this usage and exit.
 ";
 
@@ -374,6 +375,10 @@ pub fn run(
             1
         };
     }
+    let registry = Registry::builtin();
+    if args.iter().any(|arg| arg == "--list-machines") {
+        return list_machines(&registry, stdout);
+    }
     let Some(options) = parse(&args) else {
         let _ = write!(stderr, "{USAGE}");
         return 1;
@@ -382,7 +387,6 @@ pub fn run(
         let _ = write!(stderr, "{USAGE}");
         return 1;
     }
-    let registry = Registry::builtin();
     let contract = if let Some(id) = options.machine.as_deref() {
         let Some(contract) = registry.lookup(id).copied() else {
             let _ = writeln!(stderr, "unknown machine '{id}'");
@@ -421,6 +425,15 @@ pub fn run(
 #[cfg(test)]
 pub(crate) fn open_offscreen(registry: Registry) -> cxx::UniquePtr<ffi::Shell> {
     ffi::open_shell(Box::new(Host::open(registry)), true)
+}
+
+fn list_machines(registry: &Registry, stdout: &mut impl Write) -> i32 {
+    for id in registry.ids() {
+        if writeln!(stdout, "{id}").is_err() {
+            return 1;
+        }
+    }
+    0
 }
 
 fn parse(args: &[String]) -> Option<Options> {
@@ -543,6 +556,17 @@ mod tests {
             invoke(&["--machine", "trs80m1l1", "--load-bin", "/no/such/file"]);
         assert_eq!(status, 1);
         assert!(stderr.contains("failed to read /no/such/file"));
+    }
+
+    #[test]
+    fn list_machines_prints_each_registry_id_and_exits_0() {
+        let (status, stdout, stderr) = invoke(&["--list-machines"]);
+        assert_eq!(status, 0);
+        assert!(stderr.is_empty());
+        let lines: Vec<&str> = stdout.lines().collect();
+        assert!(lines.contains(&"z80"));
+        assert!(lines.contains(&"trs80m1l1"));
+        assert_eq!(lines.len(), Registry::builtin().ids().count());
     }
 
     #[test]
