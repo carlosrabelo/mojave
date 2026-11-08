@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/bin}"
 # Headless CLI, SDL window, and Qt shell.
-BINARIES=(mojave mojave-sdl mojave-qt)
+BINARIES=(mojave-tty mojave-sdl mojave-qt)
 cd "$ROOT_DIR"
 
 PROFILE="${1:-release}"

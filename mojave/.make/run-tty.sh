@@ -14,4 +14,4 @@ else
 fi
 
 cd "$CALLER"
-exec "$TARGET_DIR/debug/mojave" "$@"
+exec "$TARGET_DIR/debug/mojave-tty" "$@"

@@ -1,4 +1,4 @@
-//! Command line of the `mojave` binary.
+//! Command line of the `mojave-tty` binary.
 //!
 //! `--help` prints usage and exits 0. Anything else unrecognized prints that
 //! usage on stderr and exits non-zero. An id missing from the registry is an
@@ -10,7 +10,7 @@ use mojave_core::Tty;
 use mojave_session::{LoadAt, Loads, Registry, Roms, parse_load_bin, resolve_load_at, run_loaded};
 
 const USAGE: &str = "\
-Usage: mojave [--machine ID] [--load-bin PATH[@ADDR]] [--dump-reg] [--dump-mem START END] [--list-machines] [--help]
+Usage: mojave-tty [--machine ID] [--load-bin PATH[@ADDR]] [--dump-reg] [--dump-mem START END] [--list-machines] [--help]
 
 --machine ID            Preset id. Required to run.
 --load-bin PATH[@ADDR]  Load a file at a hex address. Repeatable.

@@ -30,7 +30,7 @@ make package             # optional .deb with those binaries at /usr/bin
 
 ## Usage
 
-Run the headless `mojave` binary with `make run-tty`. Arguments after `--` are program arguments.
+Run the headless `mojave-tty` binary with `make run-tty`. Arguments after `--` are program arguments.
 
 ```bash
 make run-tty -- --help

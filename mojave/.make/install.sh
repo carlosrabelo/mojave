@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/bin}"
-BINARIES=(mojave mojave-sdl mojave-qt)
+BINARIES=(mojave-tty mojave-sdl mojave-qt)
 
 # Prefer the invoking user's home when running under sudo.
 user_home() {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BINARIES=(mojave mojave-sdl mojave-qt)
+BINARIES=(mojave-tty mojave-sdl mojave-qt)
 
 # Prefer the invoking user's home when running under sudo.
 user_home() {

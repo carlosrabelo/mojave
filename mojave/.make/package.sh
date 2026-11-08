@@ -5,7 +5,7 @@ PACKAGE_NAME="${PACKAGE_NAME:-mojave}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 GIT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/bin}"
-BINARIES=(mojave mojave-sdl mojave-qt)
+BINARIES=(mojave-tty mojave-sdl mojave-qt)
 DIST_DIR="$ROOT_DIR/dist"
 STAGE="$DIST_DIR/deb-root"
 
@@ -52,7 +52,7 @@ Priority: optional
 Architecture: ${ARCH}
 Maintainer: ${MAINTAINER_NAME} <${MAINTAINER}>
 Description: ${DESCRIPTION}
- Emulator binaries: mojave (TTY), mojave-sdl, and mojave-qt.
+ Emulator binaries: mojave-tty, mojave-sdl, and mojave-qt.
 EOF
 
 OUT="${DIST_DIR}/${PACKAGE_NAME}_${VERSION}_${ARCH}.deb"

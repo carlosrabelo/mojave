@@ -7,7 +7,7 @@ autobins = false
 description = "Headless frontend for the Mojave emulator."
 
 [[bin]]
-name = "mojave"
+name = "mojave-tty"
 path = "src/main.rs"
 
 [dependencies]
